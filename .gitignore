@@ -20,3 +20,6 @@
 
 # Claude project instructions — kept local, not pushed
 CLAUDE.md
+
+# Claude skills and settings — kept local, not pushed
+.claude/
