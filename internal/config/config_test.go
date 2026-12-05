@@ -15,7 +15,7 @@ func env(m map[string]string) func(string) (string, bool) {
 }
 
 func TestLoadDefaults(t *testing.T) {
-	cfg, err := Load(env(map[string]string{"DATABASE_URL": "postgres://x"}))
+	cfg, err := Load(env(map[string]string{"DATABASE_URL": "postgres://x", "GITHUB_WEBHOOK_SECRET": "s"}))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -25,13 +25,17 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.ShutdownTimeout != 10*time.Second {
 		t.Errorf("ShutdownTimeout = %s, want 10s", cfg.ShutdownTimeout)
 	}
+	if cfg.WebhookSecret != "s" {
+		t.Errorf("WebhookSecret = %q, want %q", cfg.WebhookSecret, "s")
+	}
 }
 
 func TestLoadOverrides(t *testing.T) {
 	cfg, err := Load(env(map[string]string{
-		"DATABASE_URL":     "postgres://x",
-		"PORT":             "9000",
-		"SHUTDOWN_TIMEOUT": "3s",
+		"DATABASE_URL":          "postgres://x",
+		"GITHUB_WEBHOOK_SECRET": "s",
+		"PORT":                  "9000",
+		"SHUTDOWN_TIMEOUT":      "3s",
 	}))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -48,12 +52,14 @@ func TestLoadErrors(t *testing.T) {
 		outOfRange bool
 	}{
 		{name: "missing DATABASE_URL", env: map[string]string{}},
-		{name: "empty DATABASE_URL", env: map[string]string{"DATABASE_URL": ""}},
-		{name: "non-numeric port", env: map[string]string{"DATABASE_URL": "x", "PORT": "http"}},
-		{name: "port zero", env: map[string]string{"DATABASE_URL": "x", "PORT": "0"}, outOfRange: true},
-		{name: "port too big", env: map[string]string{"DATABASE_URL": "x", "PORT": "65536"}, outOfRange: true},
-		{name: "bad timeout", env: map[string]string{"DATABASE_URL": "x", "SHUTDOWN_TIMEOUT": "soon"}},
-		{name: "negative timeout", env: map[string]string{"DATABASE_URL": "x", "SHUTDOWN_TIMEOUT": "-1s"}},
+		{name: "empty DATABASE_URL", env: map[string]string{"DATABASE_URL": "", "GITHUB_WEBHOOK_SECRET": "s"}},
+		{name: "missing webhook secret", env: map[string]string{"DATABASE_URL": "x"}},
+		{name: "empty webhook secret", env: map[string]string{"DATABASE_URL": "x", "GITHUB_WEBHOOK_SECRET": ""}},
+		{name: "non-numeric port", env: map[string]string{"DATABASE_URL": "x", "GITHUB_WEBHOOK_SECRET": "s", "PORT": "http"}},
+		{name: "port zero", env: map[string]string{"DATABASE_URL": "x", "GITHUB_WEBHOOK_SECRET": "s", "PORT": "0"}, outOfRange: true},
+		{name: "port too big", env: map[string]string{"DATABASE_URL": "x", "GITHUB_WEBHOOK_SECRET": "s", "PORT": "65536"}, outOfRange: true},
+		{name: "bad timeout", env: map[string]string{"DATABASE_URL": "x", "GITHUB_WEBHOOK_SECRET": "s", "SHUTDOWN_TIMEOUT": "soon"}},
+		{name: "negative timeout", env: map[string]string{"DATABASE_URL": "x", "GITHUB_WEBHOOK_SECRET": "s", "SHUTDOWN_TIMEOUT": "-1s"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/Voltac209/Revio/internal/store"
 )
 
 // Store is what the web server needs from the database.
@@ -14,18 +16,22 @@ import (
 type Store interface {
 	// Ping reads a test message from the database.
 	Ping(ctx context.Context) (string, error)
+	// SaveEvent saves a webhook event and its review job (if any) together.
+	// saved is false if this delivery was already saved before.
+	SaveEvent(ctx context.Context, e store.Event, job *store.NewJob) (saved bool, err error)
 }
 
 // Server answers web requests.
 type Server struct {
-	store Store
-	log   *slog.Logger
-	mux   *http.ServeMux
+	store         Store
+	webhookSecret []byte // checks that webhooks really come from GitHub
+	log           *slog.Logger
+	mux           *http.ServeMux
 }
 
 // New creates a Server with all its URLs set up.
-func New(store Store, log *slog.Logger) *Server {
-	s := &Server{store: store, log: log, mux: http.NewServeMux()}
+func New(store Store, webhookSecret string, log *slog.Logger) *Server {
+	s := &Server{store: store, webhookSecret: []byte(webhookSecret), log: log, mux: http.NewServeMux()}
 	s.routes()
 	return s
 }
@@ -34,6 +40,7 @@ func New(store Store, log *slog.Logger) *Server {
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
 	s.mux.HandleFunc("GET /ping", s.handlePing)
+	s.mux.HandleFunc("POST /webhooks/github", s.handleGitHubWebhook)
 }
 
 // ServeHTTP passes each request to the matching handler.

@@ -13,6 +13,7 @@ type Config struct {
 	Port            int           // PORT: port the web server listens on (default 8080)
 	DatabaseURL     string        // DATABASE_URL: where to find Postgres (required)
 	ShutdownTimeout time.Duration // SHUTDOWN_TIMEOUT: how long to wait for requests when stopping (default 10s)
+	WebhookSecret   string        // GITHUB_WEBHOOK_SECRET: shared secret GitHub signs webhooks with (required)
 }
 
 // ErrPortOutOfRange means PORT is a number but not a valid port (1–65535).
@@ -39,6 +40,12 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		return Config{}, errors.New("DATABASE_URL is required")
 	}
 	cfg.DatabaseURL = v
+
+	v, ok = lookup("GITHUB_WEBHOOK_SECRET")
+	if !ok || v == "" {
+		return Config{}, errors.New("GITHUB_WEBHOOK_SECRET is required")
+	}
+	cfg.WebhookSecret = v
 
 	if v, ok := lookup("SHUTDOWN_TIMEOUT"); ok {
 		d, err := time.ParseDuration(v)
