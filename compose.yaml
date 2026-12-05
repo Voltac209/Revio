@@ -1,0 +1,23 @@
+# Runs Postgres locally for development. Start it with: make up
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: revio
+      POSTGRES_PASSWORD: revio # local dev only — never use real secrets here
+      POSTGRES_DB: revio
+    ports:
+      - "5433:5432" # host 5433: 5432 is taken by another Postgres on this Mac
+    volumes:
+      # Keeps the data when the container stops (deleted only by `down -v`).
+      - pgdata:/var/lib/postgresql/data
+      # SQL here runs once, the first time the database is created.
+      - ./deploy/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U revio -d revio"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  pgdata:
