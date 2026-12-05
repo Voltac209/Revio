@@ -15,11 +15,12 @@ Run `git status --short` and look at every changed or new file.
 - Go code and tests (`cmd/`, `internal/`), migrations
 - `go.mod`, `go.sum`
 - `compose.yaml`, `deploy/`, `Makefile`, `.env.example`, `.gitignore`
-- Project docs (`docs/`, `README.md`) and Claude project setup (`CLAUDE.md`, `.claude/skills/`)
+- Project docs (`docs/`, `README.md`) and Claude skills (`.claude/skills/`)
 
 **Leave out**, and tell the user what was left out:
 - Learning material: Go exercises, tutorials, drills, quizzes, practice folders such as `learn/`
 - Secrets: `.env`, `*.pem`, keys, tokens. Stop and warn if one would be committed.
+- `CLAUDE.md`: the user wants it kept local only. It's git-ignored; never stage it, even with `git add -f`.
 - Local clutter: `bin/`, `.DS_Store`, editor folders, `.claude/settings.local.json`, scratch or temp files
 
 Stage files by name (`git add <paths>`), never with `git add -A` or `git add .`. Then show the staged list with `git diff --cached --stat`.
@@ -66,3 +67,15 @@ Pass the message with a heredoc so the formatting survives.
 ## 5. Report back
 
 Tell the user: the commit message, which files went in, which were left out and why, the check results, and whether the push worked.
+
+## 6. After a successful push: explain the design
+
+Once the push succeeds, explain what was just pushed. Cover only the changes in the pushed commit(s) (`git show --stat`, `git diff <old>..<new>`), not the whole project.
+
+For each component or feature, in plain words with little jargon:
+
+1. **What I designed.** The piece and where it sits in the program flow (`GitHub webhook → API → Postgres → queue → worker → GitHub client / LLM agent / sandbox → review posted`).
+2. **What it does.** Its job in one or two sentences: what goes in and what comes out.
+3. **Why I built it this way.** The main choices, each with a one-line reason, and the alternative I didn't pick when there was a real one.
+
+Use one short table or a few bullets per component. Skip anything trivial (formatting, docs typos). Don't mention plan weeks. If nothing was pushed or the push failed, skip this section.
