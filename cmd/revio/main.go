@@ -65,7 +65,7 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 		log.Info("migrations applied")
 		return nil
 	case "api":
-		return serve(ctx, cfg, server.New(db, log), log)
+		return serve(ctx, cfg, server.New(db, cfg.WebhookSecret, log), log)
 	default:
 		return fmt.Errorf("unknown mode %q (want api or migrate)", mode)
 	}

@@ -2,7 +2,7 @@
 include .env
 export
 
-.PHONY: up down migrate run test psql
+.PHONY: up down migrate run test psql smee
 
 up:      ## start Postgres and wait until it's healthy
 	docker compose up -d --wait
@@ -21,3 +21,6 @@ test:    ## run all tests, with the race detector
 
 psql:    ## open a SQL shell on the dev database
 	docker compose exec postgres psql -U revio -d revio
+
+smee:    ## forward GitHub webhooks from your smee.io channel to the local server
+	npx --yes smee-client --url $(SMEE_URL) --target http://localhost:$(PORT)/webhooks/github

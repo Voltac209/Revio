@@ -190,14 +190,14 @@ Concepts: Go packages & modules, structs/methods/interfaces, errors as values, `
 Concepts: sync vs async processing, why webhooks must respond fast, at-least-once delivery and idempotency, HMAC and timing attacks, GitHub App auth (App JWT → installation token).
 
 - [ ] `[pair]` `docs/DESIGN.md`: requirements, scale estimates, architecture diagram, data model
-- [ ] `[setup]` Register a GitHub App (permissions: pull requests R/W, contents R; events: `pull_request`); store private key + webhook secret outside git
-- [ ] `[setup]` Forward webhooks to localhost via smee.io
+- [x] `[setup]` Register a GitHub App (permissions: pull requests R/W, contents R; events: `pull_request`); store private key + webhook secret outside git
+- [x] `[setup]` Forward webhooks to localhost via smee.io
 - [ ] `[pair]` Auth flow by hand: sign an App JWT (RS256) → exchange for an installation access token → call one API endpoint with `curl`
-- [ ] `[you]` `VerifySignature(secret, body, header) error`: HMAC-SHA256 over the **raw body**, constant-time compare (`hmac.Equal`)
-- [ ] `[you]` Idempotent ingest: store raw event keyed by `X-GitHub-Delivery`, enforced by a DB unique constraint (not check-then-insert)
-- [ ] `[pair]` `POST /webhooks/github` handler: verify → store event **and** create job in one transaction → 2xx; ignore irrelevant actions
-- [ ] `[pair]` Table-driven tests: valid/invalid/missing signature, duplicate delivery, irrelevant event
-- [ ] ADR-0004: Raw event storage (full payload as JSONB vs extracted fields only)
+- [x] `[you]` `VerifySignature(secret, body, header) error`: HMAC-SHA256 over the **raw body**, constant-time compare (`hmac.Equal`)
+- [x] `[you]` Idempotent ingest: store raw event keyed by `X-GitHub-Delivery`, enforced by a DB unique constraint (not check-then-insert)
+- [x] `[pair]` `POST /webhooks/github` handler: verify → store event **and** create job in one transaction → 2xx; ignore irrelevant actions
+- [x] `[pair]` Table-driven tests: valid/invalid/missing signature, duplicate delivery, irrelevant event
+- [x] ADR-0004: Raw event storage (full payload as JSONB vs extracted fields only)
 - [ ] Failure review: secret leaked? DB down when webhook arrives? Same delivery twice at the same instant? GitHub never delivers an event?
 
 **Deliverable:** open a PR on a test repo → rows appear in `webhook_events` and `review_jobs`; redeliver from GitHub UI → still one of each.
@@ -376,19 +376,30 @@ Done:
 - [x] Stack chosen: Go + Postgres + RabbitMQ (ADR-0001)
 - [x] `docs/PLAN.md` (this file), `docs/DESIGN.md` draft, ADR template
 
-Week 0 in progress (started 2026-12-05):
-- [x] `git init` + `.gitignore` (not yet pushed to GitHub)
+Week 0 — done (2026-12-05), except ADRs:
 - [x] Go module, layout (`cmd/revio`, `internal/{config,server,store}`), `/healthz`, env config, graceful shutdown
 - [x] `compose.yaml` Postgres 17 on host port **5433** (5432 is taken by another local Postgres) + `revio_test` DB
-- [x] goose migration (`app_meta`, embedded in binary), `GET /ping` via pgx pool, `revio migrate` mode
+- [x] goose migration, `GET /ping` via pgx pool, `revio migrate` mode
 - [x] Tests: config, handlers (`httptest` + fake store), store (real test DB; skips without `TEST_DATABASE_URL`)
 - [x] Deps pinned for Go 1.25: goose v3.27.0 (newer needs Go 1.26), pgx v5.13.0
-- [ ] ADR-0002 data access (implemented as plain pgx — needs writing up/confirming)
-- [ ] ADR-0003 deployment shape (implemented as one binary with modes — needs writing up/confirming)
-- [ ] First commit + push (blocked: `gh` account can't see Voltac209/Revio)
+- [x] Pushed to GitHub (`main`)
+- [ ] ADR-0002 data access (implemented as plain pgx — needs writing up)
+- [ ] ADR-0003 deployment shape (implemented as one binary with modes — needs writing up)
+
+Week 1 — in progress (core logic written by Claude at the user's request):
+- [x] `VerifySignature` (HMAC-SHA256 over raw body, constant-time compare)
+- [x] Payload parsing: `pull_request` opened/reopened/synchronize → review request
+- [x] `POST /webhooks/github`: verify → save event + job in one transaction → 202 / 200 duplicate / 400 / 401 / 413 / 500
+- [x] Migration `00002`: `webhook_events` (unique `delivery_id`), `review_jobs` (unique repo + PR + head SHA)
+- [x] Tests incl. concurrent duplicate deliveries; local end-to-end check with signed curl requests
+- [x] ADR-0004: full payload as JSONB; DESIGN.md §6 for the two tables
+- [x] Register the GitHub App + smee.io forwarding (installed on `Voltac209/Revio`)
+- [x] Real PR → `opened` creates a QUEUED job with the PR's head SHA; same delivery again → `200 duplicate`, still one of each; new commit (`synchronize`) → second job (2026-12-05)
+- [ ] GitHub App auth flow (App JWT → installation token) — moved to the GitHub client step
+- [ ] Failure review written up
 
 Later:
-- [ ] DESIGN.md §2.2, §3 and §6 (data model) — before Week 1 coding
+- [ ] DESIGN.md §2.2 and §3
 
 ## 9. Document index
 
@@ -398,4 +409,5 @@ Later:
 | `docs/DESIGN.md` | Requirements, scale estimates, architecture & sequence diagrams, data model |
 | `docs/adr/0000-template.md` | ADR template |
 | `docs/adr/0001-language-and-stack.md` | Go + Postgres → RabbitMQ stack decision |
+| `docs/adr/0004-raw-webhook-storage.md` | Full webhook payload stored as JSONB |
 | `docs/adr/0002`–`0011` | Planned — one per week's decision (listed in each week's tasks) |

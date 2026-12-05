@@ -110,17 +110,42 @@ sequenceDiagram
     W->>DB: RUNNING → SUCCEEDED
 ```
 
-## 6. Data model — _TODO_
+## 6. Data model
 
-Entities to design (columns, keys, constraints) before Week 1 coding:
+### Built
+Migration `00002_webhook_events_and_review_jobs.sql`.
 
-- `installations` — a GitHub App install on an account
+**`webhook_events`**: every genuine webhook, saved once (append-only).
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | bigint identity | primary key |
+| `delivery_id` | text | **unique**: GitHub's `X-GitHub-Delivery`; makes saving a redelivery a no-op |
+| `event_type` | text | `X-GitHub-Event`, e.g. `pull_request` |
+| `action` | text | e.g. `opened`; `''` if none |
+| `payload` | jsonb | full body (ADR-0004) |
+| `received_at` | timestamptz | |
+
+**`review_jobs`**: one review to do, for one commit of one PR.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | bigint identity | primary key |
+| `event_id` | bigint | the event that created it |
+| `installation_id`, `repo_id`, `repo_full_name`, `pr_number`, `head_sha` | | what to review |
+| `state` | text | only `QUEUED` so far; more states come with the worker |
+| `created_at` | timestamptz | |
+
+Unique on **(`repo_id`, `pr_number`, `head_sha`)**: the same commit never gets two jobs, even from different deliveries (e.g. `opened` then `reopened`).
+
+The event and its job are inserted in **one transaction**, both with `ON CONFLICT DO NOTHING`. Either both exist or neither does.
+
+### Still to design
+- `installations`: a GitHub App install on an account
 - `repositories`
-- `pull_requests` — identified by (repo, number); has a moving `head_sha`
-- `webhook_events` — raw delivery; unique on `X-GitHub-Delivery` for idempotency
-- `review_jobs` — one per (PR, head_sha); older ones superseded by newer commits
-- `review_runs` — one per *attempt* of a job (keeps retry history separate from current job state)
-- `review_comments` — what we posted, with GitHub's comment ID
+- `pull_requests`: identified by (repo, number); has a moving `head_sha`
+- `review_runs`: one per *attempt* of a job (keeps retry history separate from current job state)
+- `review_comments`: what we posted, with GitHub's comment ID
 
 For each table: natural unique key, most frequent query (→ index), mutable vs append-only.
 
