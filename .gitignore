@@ -17,3 +17,6 @@
 
 # Claude Code local settings
 .claude/settings.local.json
+
+# Claude project instructions — kept local, not pushed
+CLAUDE.md
