@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// fakeStore pretends to be the database and returns whatever we tell it to.
+// fakeStore pretends to be the database and 
 type fakeStore struct {
 	msg string
 	err error
