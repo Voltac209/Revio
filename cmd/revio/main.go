@@ -19,7 +19,9 @@ import (
 	"time"
 
 	"github.com/Voltac209/Revio/internal/config"
+	"github.com/Voltac209/Revio/internal/githubapp"
 	"github.com/Voltac209/Revio/internal/queue"
+	"github.com/Voltac209/Revio/internal/review"
 	"github.com/Voltac209/Revio/internal/server"
 	"github.com/Voltac209/Revio/internal/store"
 	"github.com/Voltac209/Revio/internal/worker"
@@ -105,10 +107,12 @@ func work(ctx context.Context, cfg config.Config, db *store.Store, log *slog.Log
 	} else {
 		source = &worker.PollSource{Store: db, Log: log}
 	}
-	log.Info("worker starting", "queue", cfg.Queue)
+	log.Info("worker starting", "queue", cfg.Queue, "reviewer", cfg.Reviewer)
 
-	// A stand-in review for now; the real one replaces it later.
-	handler := worker.FakeHandler(cfg.FakeFailRate, cfg.FakeJobDuration, log)
+	handler, err := reviewHandler(cfg, log)
+	if err != nil {
+		return err
+	}
 	pool := worker.New(db, source, handler, worker.Config{
 		Workers:     cfg.Workers,
 		MaxAttempts: cfg.MaxAttempts,
@@ -172,4 +176,26 @@ func serve(ctx context.Context, cfg config.Config, h http.Handler, log *slog.Log
 	}
 	log.Info("server stopped cleanly")
 	return nil
+}
+
+// reviewHandler picks what a worker does with each job: the stand-in
+// (REVIEWER=fake), or posting a review on GitHub (REVIEWER=github).
+func reviewHandler(cfg config.Config, log *slog.Logger) (worker.Handler, error) {
+	if cfg.Reviewer == "fake" {
+		return worker.FakeHandler(cfg.FakeFailRate, cfg.FakeJobDuration, log), nil
+	}
+	pem, err := os.ReadFile(cfg.PrivateKeyPath)
+	if err != nil {
+		return nil, fmt.Errorf("read GitHub App private key: %w", err)
+	}
+	key, err := githubapp.ParsePrivateKey(pem)
+	if err != nil {
+		return nil, err
+	}
+	gh, err := githubapp.New(githubapp.Config{AppID: cfg.AppID, Key: key, BaseURL: cfg.GitHubAPIURL})
+	if err != nil {
+		return nil, err
+	}
+	r := &review.Reviewer{GitHub: gh, Log: log}
+	return r.Handle, nil
 }

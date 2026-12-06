@@ -25,7 +25,8 @@ type Store interface {
 }
 
 // Handler does the actual work for one job. Returning an error means
-// "this attempt failed"; the job is retried until it runs out of tries.
+// "this attempt failed"; the job is retried until it runs out of tries,
+// unless the error is wrapped with Permanent.
 type Handler func(ctx context.Context, job store.Job) error
 
 // Source hands claimed jobs to workers.
@@ -136,7 +137,7 @@ func (p *Pool) process(ctx context.Context, workerID string, job store.Job) {
 		if ours {
 			log.Info("job succeeded", "took", time.Since(start).String())
 		}
-	case job.Attempts >= p.cfg.MaxAttempts:
+	case IsPermanent(err) || job.Attempts >= p.cfg.MaxAttempts:
 		ours, dbErr = p.store.KillJob(dbCtx, job.ID, workerID, err.Error())
 		if ours {
 			log.Error("job failed for the last time; marked DEAD", "err", err)

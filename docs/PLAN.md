@@ -255,14 +255,14 @@ Concepts: queue vs log (RabbitMQ vs Kafka), exchanges/queues/bindings, acks/nack
 
 Concepts: pagination, GitHub rate limits, token bucket, caching and invalidation, conditional requests (ETags), circuit breakers, timeouts everywhere.
 
-- [ ] `[pair]` Client interface: `GetPullRequest`, `GetDiff`, `ListFiles` (paginated), `GetFileContent(ref)`, `CreateReview(comments)` — built on `google/go-github` (dependency justified: GitHub's API surface is huge)
-- [ ] `[you]` Installation token cache: in memory, refresh before expiry, only one refresh at a time (`sync.Mutex` / `singleflight`)
-- [ ] `[you]` Rate limiter per installation (`x/time/rate`) + honoring `X-RateLimit-Remaining` / `Retry-After`
-- [ ] `[pair]` Map diff hunks → valid comment lines (the fiddly part of review comments)
-- [ ] `[you]` Simple circuit breaker (write it yourself — ~60 lines; teaches more than a library)
-- [ ] `[pair]` Tests against a fake GitHub (`httptest.Server`)
-- [ ] ADR-0008: Rate limiting & caching strategy (file contents keyed by blob SHA → never stale)
-- [ ] Failure review: token expires mid-review? GitHub 502s for 5 minutes? Comment on a line that no longer exists?
+- [x] `[pair]` Client interface: `GetPullRequest`, `GetDiff`, `ListFiles` (paginated), `GetFileContent(ref)`, `CreateReview(comments)` — built on `google/go-github` (dependency justified: GitHub's API surface is huge)
+- [x] `[you]` Installation token cache: in memory, refresh before expiry, only one refresh at a time (`sync.Mutex` / `singleflight`)
+- [x] `[you]` Rate limiter per installation (`x/time/rate`) + honoring `X-RateLimit-Remaining` / `Retry-After`
+- [x] `[pair]` Map diff hunks → valid comment lines (the fiddly part of review comments)
+- [x] `[you]` Simple circuit breaker (write it yourself — ~60 lines; teaches more than a library)
+- [x] `[pair]` Tests against a fake GitHub (`httptest.Server`)
+- [x] ADR-0008: Rate limiting & caching strategy (file contents keyed by blob SHA → never stale)
+- [x] Failure review: token expires mid-review? GitHub 502s for 5 minutes? Comment on a line that no longer exists?
 
 **Deliverable:** job handler posts a real (hard-coded) review comment on a specific line of your test PR.
 **LLD tie-in:** Adapter, Proxy/Decorator (cached and rate-limited client wrapping the real one).
@@ -369,7 +369,7 @@ If a week overruns, cut in this order: Week 6 sandbox (keep lint only), Week 7 L
 
 ## 8. Current status & next steps
 
-**Status (2026-12-06):** webhook receiver, job queue + worker, and RabbitMQ delivery with an outbox built and tested.
+**Status (2026-12-06):** webhook receiver, job queue + worker, RabbitMQ delivery, and the GitHub client built and tested; Revio posts a (test) review on real PRs.
 
 Done:
 - [x] Project brief and working agreement
@@ -423,6 +423,19 @@ Week 3 — done (2026-12-06), core logic written by Claude at the user's request
 - [x] Tests: outbox writes, relay locking, claim by ID, backfill; real RabbitMQ publish/consume and dead-lettering; message handling with a fake acknowledger
 - [x] End-to-end: RabbitMQ stopped while 3 webhooks arrive → all accepted, all run after restart; duplicate skipped; unreadable → dead-letter queue; `kill -9` → recovered on attempt 2; always failing → DEAD after 3
 - [ ] Dual-write bug demo (skipped: no study activities)
+
+Week 4 — built (2026-12-06), core logic written by Claude at the user's request:
+- [x] `internal/githubapp` on go-github v90 (newest for Go 1.25): get PR, list files (paged), list reviews, create review
+- [x] App sign-in: own RS256 JWT + installation token cache (renew 5 min early, one fetch at a time, drop on 401)
+- [x] Per-installation rate limiter (`x/time/rate` v0.15.0, 1/s, burst 20); GitHub limit errors retry via the job queue
+- [x] Own circuit breaker (5 failures → 30s pause → one test request)
+- [x] `internal/diff`: patch → commentable lines
+- [x] `internal/review`: test review with one comment on an added line; skips closed/outdated PRs; hidden marker prevents duplicate reviews; 404/422 → DEAD at once (`worker.Permanent`)
+- [x] `REVIEWER=fake|github`, `GITHUB_APP_ID`, `GITHUB_PRIVATE_KEY_PATH`, `GITHUB_API_URL`
+- [x] Tests against a fake GitHub (`httptest`), incl. paging, token reuse/renewal, 401, breaker
+- [x] ADR-0008 (with the failure review)
+- [ ] File contents + cache by commit SHA (moved to the AI review step, where they're first needed)
+- [x] Real test PR #3: review + line comment posted by `revio-dev-voltac[bot]` on the right commit; rerunning the job posted nothing (2026-12-06)
 
 Later:
 - [ ] DESIGN.md §2.2 and §3
