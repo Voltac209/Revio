@@ -249,3 +249,87 @@ func TestNewCommitSupersedesOldJob(t *testing.T) {
 		t.Errorf("next job is for %s, want def456", next.HeadSHA)
 	}
 }
+
+// TestLateWebhookForOlderCommit checks that a webhook for an older commit
+// arriving after the newer one doesn't cancel the newer commit's review.
+func TestLateWebhookForOlderCommit(t *testing.T) {
+	s := openTestStore(t)
+	emptyQueue(t, s)
+	ctx := context.Background()
+	t0 := time.Now().Add(-time.Hour)
+
+	older := testJob()
+	older.UpdatedAt = t0
+	newer := *older
+	newer.HeadSHA, newer.UpdatedAt = "newer", t0.Add(time.Minute)
+
+	// The newer commit's webhook arrives first.
+	if _, err := s.SaveEvent(ctx, testEvent(), &newer); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SaveEvent(ctx, testEvent(), older); err != nil {
+		t.Fatal(err)
+	}
+
+	if n := count(t, s, `SELECT count(*) FROM review_jobs WHERE repo_id = $1`, older.RepoID); n != 1 {
+		t.Errorf("jobs = %d, want 1 (the late, older event queues nothing)", n)
+	}
+	if next := claimOne(t, s, "w1", time.Minute); next.HeadSHA != "newer" {
+		t.Errorf("queued job is for %s, want the newer commit", next.HeadSHA)
+	}
+}
+
+// TestSameCommitQueuedAgainAfterFinishing checks that a commit whose job
+// already finished (e.g. the PR was closed, then reopened) is queued again.
+func TestSameCommitQueuedAgainAfterFinishing(t *testing.T) {
+	s := openTestStore(t)
+	emptyQueue(t, s)
+	ctx := context.Background()
+
+	job := testJob()
+	if _, err := s.SaveEvent(ctx, testEvent(), job); err != nil {
+		t.Fatal(err)
+	}
+	first := claimOne(t, s, "w1", time.Minute)
+	if ok, err := s.CompleteJob(ctx, first.ID, "w1"); !ok || err != nil {
+		t.Fatalf("CompleteJob = %v, %v", ok, err)
+	}
+
+	// The PR is reopened at the same commit.
+	if _, err := s.SaveEvent(ctx, testEvent(), job); err != nil {
+		t.Fatal(err)
+	}
+	again := claimOne(t, s, "w2", time.Minute)
+	if again.ID != first.ID || again.Attempts != 1 {
+		t.Errorf("claimed job %d (attempts %d), want job %d queued again with a fresh count", again.ID, again.Attempts, first.ID)
+	}
+}
+
+// TestForcePushBackToEarlierCommit checks A → B → A: the job for A is queued
+// again and B's job is cancelled.
+func TestForcePushBackToEarlierCommit(t *testing.T) {
+	s := openTestStore(t)
+	emptyQueue(t, s)
+	ctx := context.Background()
+	t0 := time.Now().Add(-time.Hour)
+
+	a := testJob()
+	a.UpdatedAt = t0
+	b := *a
+	b.HeadSHA, b.UpdatedAt = "commit-b", t0.Add(time.Minute)
+	backToA := *a
+	backToA.UpdatedAt = t0.Add(2 * time.Minute)
+
+	for _, j := range []*NewJob{a, &b, &backToA} {
+		if _, err := s.SaveEvent(ctx, testEvent(), j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if next := claimOne(t, s, "w1", time.Minute); next.HeadSHA != a.HeadSHA {
+		t.Errorf("queued job is for %s, want %s", next.HeadSHA, a.HeadSHA)
+	}
+	n := count(t, s, `SELECT count(*) FROM review_jobs WHERE repo_id = $1 AND head_sha = 'commit-b' AND state = 'SUPERSEDED'`, a.RepoID)
+	if n != 1 {
+		t.Errorf("commit B's job not superseded")
+	}
+}

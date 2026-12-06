@@ -60,6 +60,7 @@ func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 			RepoFullName:   rr.RepoFullName,
 			PRNumber:       rr.PRNumber,
 			HeadSHA:        rr.HeadSHA,
+			UpdatedAt:      rr.UpdatedAt,
 		}
 	}
 

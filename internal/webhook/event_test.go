@@ -3,6 +3,7 @@ package webhook
 import (
 	"errors"
 	"testing"
+	"time"
 )
 
 // prBody is a trimmed-down GitHub pull_request webhook body.
@@ -76,5 +77,17 @@ func TestParseErrors(t *testing.T) {
 				t.Fatalf("want ErrInvalidPayload, got %v", err)
 			}
 		})
+	}
+}
+
+func TestParseReadsUpdatedAt(t *testing.T) {
+	body := `{"action":"synchronize","installation":{"id":1},"repository":{"id":2,"full_name":"o/r"},
+		"pull_request":{"number":3,"updated_at":"2026-12-06T10:00:00Z","head":{"sha":"abc"}}}`
+	p, err := Parse("pull_request", []byte(body))
+	if err != nil || p.Review == nil {
+		t.Fatalf("Parse = %+v, %v", p, err)
+	}
+	if want := "2026-12-06T10:00:00Z"; p.Review.UpdatedAt.UTC().Format(time.RFC3339) != want {
+		t.Errorf("UpdatedAt = %s, want %s", p.Review.UpdatedAt, want)
 	}
 }

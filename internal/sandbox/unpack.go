@@ -12,8 +12,11 @@ import (
 	"strings"
 )
 
-// ErrUnsafeArchive means the archive was too big or tried to write outside its folder.
+// ErrUnsafeArchive means the archive tried to write outside its folder.
 var ErrUnsafeArchive = errors.New("unsafe archive")
+
+// ErrArchiveTooBig means the archive had too many files or bytes to unpack.
+var ErrArchiveTooBig = errors.New("archive too big")
 
 // UnpackLimits cap what an archive may unpack to.
 type UnpackLimits struct {
@@ -69,7 +72,7 @@ func Unpack(archive []byte, dir string, lim UnpackLimits) error {
 			files++
 			total += h.Size
 			if files > lim.MaxFiles || total > lim.MaxBytes {
-				return fmt.Errorf("%w: over %d files or %d bytes", ErrUnsafeArchive, lim.MaxFiles, lim.MaxBytes)
+				return fmt.Errorf("%w: over %d files or %d bytes", ErrArchiveTooBig, lim.MaxFiles, lim.MaxBytes)
 			}
 			if err := writeFile(target, tr, h.Size); err != nil {
 				return err

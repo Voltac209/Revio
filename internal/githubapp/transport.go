@@ -1,28 +1,37 @@
 package githubapp
 
 import (
+	"context"
+	"errors"
 	"net/http"
 
 	"golang.org/x/time/rate"
 )
 
 // The layers every API request passes through, outermost first:
-// breaker (stop if GitHub is failing) → limiter (don't send too fast)
-// → auth (add the installation token) → the network.
+// limiter (don't send too fast) → auth (add the installation token)
+// → breaker (stop if GitHub is failing) → the network.
+// The breaker sits next to the network so it only judges real calls to GitHub.
 
 // breakerTransport refuses requests while the breaker is open and tells it
 // how each request went. Server errors (5xx) and network failures count as
-// failures; normal "no" answers like 404 don't.
+// failures; normal "no" answers like 404 don't, and neither does a request
+// we cancelled ourselves.
 type breakerTransport struct {
 	breaker *breaker
 	next    http.RoundTripper
 }
 
+// RoundTrip sends one request if the breaker allows it.
 func (t *breakerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if !t.breaker.Allow() {
 		return nil, ErrCircuitOpen
 	}
 	resp, err := t.next.RoundTrip(req)
+	if err != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || req.Context().Err() != nil) {
+		t.breaker.Release() // our own cancel or timeout, not GitHub's fault
+		return resp, err
+	}
 	t.breaker.Record(err == nil && resp.StatusCode < 500)
 	return resp, err
 }
@@ -33,6 +42,7 @@ type limitTransport struct {
 	next    http.RoundTripper
 }
 
+// RoundTrip waits for the limiter, then sends the request.
 func (t *limitTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err := t.limiter.Wait(req.Context()); err != nil {
 		return nil, err
@@ -48,6 +58,7 @@ type authTransport struct {
 	next           http.RoundTripper
 }
 
+// RoundTrip adds the token and sends the request.
 func (t *authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	token, err := t.tokens.Token(req.Context(), t.installationID)
 	if err != nil {

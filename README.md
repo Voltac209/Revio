@@ -36,8 +36,8 @@ flowchart LR
 - **Exactly-once intake:** webhook signatures checked with HMAC SHA-256; duplicate deliveries ignored using GitHub's delivery ID
 - **Reliable job queue:** `FOR UPDATE SKIP LOCKED` claims, leases with heartbeats, a reaper for crashed workers, retries with exponential backoff and jitter, and a `DEAD` state after too many failures
 - **Outbox pattern:** jobs and their RabbitMQ messages can't get out of sync; webhooks keep working while RabbitMQ is down, with a dead-letter queue for bad messages
-- **New commit cancels the old review:** outdated jobs are marked `SUPERSEDED` and running ones stop within seconds
-- **GitHub App client:** installation tokens cached and renewed early, per-installation rate limiting, circuit breaker, and duplicate-review protection
+- **New commit cancels the old review:** outdated jobs are marked `SUPERSEDED` and running ones stop within seconds. GitHub's own `updated_at` time decides which commit is newest, so webhooks arriving out of order can't cancel the latest review
+- **GitHub App client:** installation tokens cached and renewed early, per-installation rate limiting, circuit breaker (counts only real GitHub failures), and duplicate-review protection that trusts only the app's own reviews
 - **AI review agent:** numbered diff, `read_file` tool, structured `submit_review` output, limits on calls and tokens, comments checked against the diff and ranked by severity
 - **Sandboxed checks:** no network, read-only files, non-root user, memory/CPU/process/time/output limits, and cleanup of leftover containers
 - **Prompt-injection defence:** PR content and check output are marked untrusted; the model can only read files and submit comments
@@ -227,6 +227,7 @@ Tests cover every package and run against real PostgreSQL, RabbitMQ and Docker w
 
 ## Current Limitations
 
+- Check results come from running the PR's own code, so a deliberately malicious PR could fake them. They're shown as information for the reviewer, not used as a pass/fail gate.
 - Only Go repositories get sandboxed checks.
 - Tests that need a database or network fail or skip inside the sandbox.
 - Free-tier LLM limits allow roughly 20–40 reviews a day; very large PRs are only partly reviewed.

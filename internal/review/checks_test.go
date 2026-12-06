@@ -102,3 +102,13 @@ func TestChecksProblemsDontBlockReview(t *testing.T) {
 		})
 	}
 }
+
+// TestCheckOutputCantPingPeople checks that @mentions printed by the PR's
+// own tests don't become real mentions in the review.
+func TestCheckOutputCantPingPeople(t *testing.T) {
+	res := sandbox.Result{Checks: []sandbox.Check{{Name: "go test", Status: sandbox.Failed, Output: "FAIL @alice @some-org/everyone"}}}
+	got := checksSection(res)
+	if strings.Contains(got, "@alice") || strings.Contains(got, "@some-org") {
+		t.Errorf("review would ping people:\n%s", got)
+	}
+}

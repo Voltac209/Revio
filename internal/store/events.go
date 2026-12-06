@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -23,15 +24,15 @@ type NewJob struct {
 	RepoFullName   string
 	PRNumber       int
 	HeadSHA        string
+	UpdatedAt      time.Time // when GitHub last updated the PR (zero means "now")
 }
 
 // SaveEvent saves a webhook event and, if job isn't nil, queues a review job
 // for it. Both happen together or not at all.
 //
 // It returns saved=false (and no error) if this delivery was already saved
-// before; then nothing is written. A job for a commit that already has one
-// is skipped too. A new job replaces any unfinished job for an older commit
-// of the same PR (see queueJob).
+// before; then nothing is written. See queueJob for how the review job is
+// queued when webhooks arrive late or out of order.
 func (s *Store) SaveEvent(ctx context.Context, e Event, job *NewJob) (saved bool, err error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -70,37 +71,75 @@ func (s *Store) SaveEvent(ctx context.Context, e Event, job *NewJob) (saved bool
 	return true, nil
 }
 
-// queueJob adds a review job for one commit. If it's a new commit, any
-// unfinished jobs for older commits of the same PR are marked SUPERSEDED:
-// reviewing old code is wasted work. A worker running one of them notices
-// when it next renews its claim, and stops.
+// queueJob queues a review for one commit of a PR, inside the caller's transaction.
+//
+// Webhooks can arrive out of order, so GitHub's own "updated at" time decides
+// which commit is newest:
+//   - If the PR already has a job from a newer update, this event is stale and
+//     nothing is queued.
+//   - Otherwise this commit's job is queued (or queued again, if an earlier job
+//     for the same commit already finished, e.g. the PR was closed and reopened).
+//   - Unfinished jobs for older updates of the PR are marked SUPERSEDED. A
+//     worker running one notices when it next renews its claim, and stops.
+//
+// Queuing a commit again is safe: the reviewer skips commits it already reviewed.
 func (s *Store) queueJob(ctx context.Context, tx pgx.Tx, eventID int64, job *NewJob) error {
-	var jobID int64
+	updatedAt := job.UpdatedAt
+	if updatedAt.IsZero() {
+		updatedAt = time.Now()
+	}
+
+	var stale bool
 	err := tx.QueryRow(ctx, `
-		INSERT INTO review_jobs (event_id, installation_id, repo_id, repo_full_name, pr_number, head_sha)
-		VALUES ($1, $2, $3, $4, $5, $6)
-		ON CONFLICT (repo_id, pr_number, head_sha) DO NOTHING
+		SELECT EXISTS (
+			SELECT 1 FROM review_jobs
+			WHERE repo_id = $1 AND pr_number = $2 AND head_sha <> $3 AND pr_updated_at > $4)`,
+		job.RepoID, job.PRNumber, job.HeadSHA, updatedAt).Scan(&stale)
+	if err != nil {
+		return fmt.Errorf("check for newer jobs: %w", err)
+	}
+	if stale {
+		return nil // a newer commit is already known; this event arrived late
+	}
+
+	// Insert the job. If this commit already has one that finished, reset it
+	// to QUEUED. If it already has one waiting or running, leave it alone.
+	var jobID int64
+	err = tx.QueryRow(ctx, `
+		INSERT INTO review_jobs (event_id, installation_id, repo_id, repo_full_name, pr_number, head_sha, pr_updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		ON CONFLICT (repo_id, pr_number, head_sha) DO UPDATE
+		SET state = 'QUEUED', attempts = 0, run_after = now(), last_error = NULL,
+		    locked_by = NULL, locked_until = NULL, finished_at = NULL, updated_at = now(),
+		    event_id = EXCLUDED.event_id, pr_updated_at = EXCLUDED.pr_updated_at
+		WHERE review_jobs.state NOT IN ('QUEUED', 'RUNNING')
 		RETURNING id`,
-		eventID, job.InstallationID, job.RepoID, job.RepoFullName, job.PRNumber, job.HeadSHA,
+		eventID, job.InstallationID, job.RepoID, job.RepoFullName, job.PRNumber, job.HeadSHA, updatedAt,
 	).Scan(&jobID)
+	queued := true
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil // this commit already has a job
+		// This commit's job is already waiting or running: just find its ID.
+		queued = false
+		err = tx.QueryRow(ctx, `
+			SELECT id FROM review_jobs WHERE repo_id = $1 AND pr_number = $2 AND head_sha = $3`,
+			job.RepoID, job.PRNumber, job.HeadSHA).Scan(&jobID)
 	}
 	if err != nil {
-		return fmt.Errorf("insert job: %w", err)
+		return fmt.Errorf("queue job: %w", err)
 	}
 
 	_, err = tx.Exec(ctx, `
 		UPDATE review_jobs
 		SET state = 'SUPERSEDED', locked_by = NULL, locked_until = NULL,
 		    updated_at = now(), finished_at = now()
-		WHERE repo_id = $1 AND pr_number = $2 AND id <> $3 AND state IN ('QUEUED', 'RUNNING')`,
-		job.RepoID, job.PRNumber, jobID)
+		WHERE repo_id = $1 AND pr_number = $2 AND id <> $3
+		  AND state IN ('QUEUED', 'RUNNING') AND pr_updated_at <= $4`,
+		job.RepoID, job.PRNumber, jobID, updatedAt)
 	if err != nil {
 		return fmt.Errorf("supersede old jobs: %w", err)
 	}
 
-	if s.outbox {
+	if queued && s.outbox {
 		if _, err := tx.Exec(ctx, `INSERT INTO outbox (job_id) VALUES ($1)`, jobID); err != nil {
 			return fmt.Errorf("insert outbox row: %w", err)
 		}

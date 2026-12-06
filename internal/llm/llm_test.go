@@ -89,6 +89,12 @@ func TestChatErrors(t *testing.T) {
 	if _, err := bad.Chat(context.Background(), nil, nil); !errors.Is(err, ErrRejected) {
 		t.Errorf("401: got %v, want ErrRejected", err)
 	}
+	glitch, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"error":{"code":"tool_use_failed"}}`, http.StatusBadRequest)
+	})
+	if _, err := glitch.Chat(context.Background(), nil, nil); err == nil || errors.Is(err, ErrRejected) {
+		t.Errorf("400 tool_use_failed: got %v, want a retryable error", err)
+	}
 	down, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{}`, http.StatusServiceUnavailable)
 	})

@@ -56,7 +56,7 @@ type Reply struct {
 }
 
 // ErrRejected means the provider refused the request in a way retrying
-// won't fix: a bad API key, an unknown model, or an invalid request.
+// won't fix: a bad API key (401), no access (403) or an unknown model (404).
 var ErrRejected = errors.New("llm request rejected")
 
 // Client calls one model at one provider.
@@ -74,7 +74,7 @@ type Client struct {
 	sleep      func(ctx context.Context, d time.Duration) error
 }
 
-// wire formats of the chat API.
+// chatRequest is the body we send to the chat API.
 type chatRequest struct {
 	Model     string     `json:"model"`
 	Messages  []Message  `json:"messages"`
@@ -82,6 +82,7 @@ type chatRequest struct {
 	MaxTokens int        `json:"max_tokens,omitempty"`
 }
 
+// wireTool is how a tool is described to the chat API.
 type wireTool struct {
 	Type     string `json:"type"`
 	Function struct {
@@ -91,6 +92,7 @@ type wireTool struct {
 	} `json:"function"`
 }
 
+// chatResponse is the part of the chat API's reply we read.
 type chatResponse struct {
 	Choices []struct {
 		Message      Message `json:"message"`
@@ -170,8 +172,12 @@ func (c *Client) send(ctx context.Context, body []byte) (reply Reply, wait time.
 		return Reply{}, retryAfter(resp.Header.Get("Retry-After")), fmt.Errorf("llm: rate limited: %s", snippet(data))
 	case resp.StatusCode >= 500:
 		return Reply{}, 0, fmt.Errorf("llm: provider error %s: %s", resp.Status, snippet(data))
-	case resp.StatusCode >= 400:
+	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound:
 		return Reply{}, 0, fmt.Errorf("%w: %s: %s", ErrRejected, resp.Status, snippet(data))
+	case resp.StatusCode >= 400:
+		// Other 4xx, e.g. Groq's 400 "tool_use_failed" when the model writes a
+		// broken tool call. That's usually a one-off, so the job retries later.
+		return Reply{}, 0, fmt.Errorf("llm: request failed %s: %s", resp.Status, snippet(data))
 	}
 
 	var cr chatResponse

@@ -5,7 +5,10 @@ import "errors"
 // permanentError marks a failure that retrying won't fix.
 type permanentError struct{ err error }
 
+// Error returns the wrapped error's message.
 func (e permanentError) Error() string { return e.err.Error() }
+
+// Unwrap gives back the wrapped error, so errors.Is still sees it.
 func (e permanentError) Unwrap() error { return e.err }
 
 // Permanent wraps err so the worker marks the job DEAD straight away

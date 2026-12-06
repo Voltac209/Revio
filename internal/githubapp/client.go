@@ -39,6 +39,7 @@ type App struct {
 	files   map[fileKey]string     // file contents by repo, commit and path
 
 	download *http.Client // fetches code archives from GitHub's signed download links
+	bot      string       // the app's own account, e.g. "revio-dev-voltac[bot]"; empty until known
 }
 
 // fileKey names one file at one commit. A commit's files never change,
@@ -90,10 +91,11 @@ func (a *App) client(installationID int64) (*gogh.Client, error) {
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	transport := &breakerTransport{breaker: a.breaker, next: &limitTransport{
+	transport := &limitTransport{
 		limiter: rate.NewLimiter(rate.Limit(a.cfg.RatePerSecond), a.cfg.Burst),
-		next:    &authTransport{tokens: a.tokens, installationID: installationID, next: base},
-	}}
+		next: &authTransport{tokens: a.tokens, installationID: installationID,
+			next: &breakerTransport{breaker: a.breaker, next: base}},
+	}
 	c, err := gogh.NewClient(
 		gogh.WithHTTPClient(&http.Client{Timeout: a.cfg.HTTP.Timeout}),
 		gogh.WithTransport(transport),
@@ -283,9 +285,34 @@ func (a *App) CreateReview(ctx context.Context, pr PR, commitSHA, body string, c
 	return nil
 }
 
-// HasReview reports whether the pull request already has a review whose
+// botLogin returns the account the app posts as, e.g. "revio-dev-voltac[bot]".
+// It's asked from GitHub once and then remembered.
+func (a *App) botLogin(ctx context.Context) (string, error) {
+	a.mu.Lock()
+	login := a.bot
+	a.mu.Unlock()
+	if login != "" {
+		return login, nil
+	}
+	slug, err := a.tokens.appSlug(ctx)
+	if err != nil {
+		return "", err
+	}
+	login = slug + "[bot]"
+	a.mu.Lock()
+	a.bot = login
+	a.mu.Unlock()
+	return login, nil
+}
+
+// HasReview reports whether the app itself already posted a review whose
 // text contains marker. Used to avoid posting the same review twice.
+// Reviews by anyone else are ignored, so nobody can fake the marker.
 func (a *App) HasReview(ctx context.Context, pr PR, marker string) (bool, error) {
+	bot, err := a.botLogin(ctx)
+	if err != nil {
+		return false, err
+	}
 	c, err := a.client(pr.InstallationID)
 	if err != nil {
 		return false, err
@@ -297,7 +324,7 @@ func (a *App) HasReview(ctx context.Context, pr PR, marker string) (bool, error)
 			return false, wrap("list reviews", err)
 		}
 		for _, r := range reviews {
-			if strings.Contains(r.GetBody(), marker) {
+			if r.GetUser().GetLogin() == bot && strings.Contains(r.GetBody(), marker) {
 				return true, nil
 			}
 		}

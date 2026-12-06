@@ -73,10 +73,10 @@ func TestUnpackRejectsEscapes(t *testing.T) {
 
 func TestUnpackLimits(t *testing.T) {
 	archive := makeTarball(t, entry{name: "r/a", body: "12345"}, entry{name: "r/b", body: "67890"})
-	if err := Unpack(archive, t.TempDir(), UnpackLimits{MaxFiles: 1}); !errors.Is(err, ErrUnsafeArchive) {
+	if err := Unpack(archive, t.TempDir(), UnpackLimits{MaxFiles: 1}); !errors.Is(err, ErrArchiveTooBig) {
 		t.Errorf("file limit: got %v", err)
 	}
-	if err := Unpack(archive, t.TempDir(), UnpackLimits{MaxBytes: 8}); !errors.Is(err, ErrUnsafeArchive) {
+	if err := Unpack(archive, t.TempDir(), UnpackLimits{MaxBytes: 8}); !errors.Is(err, ErrArchiveTooBig) {
 		t.Errorf("size limit: got %v", err)
 	}
 }

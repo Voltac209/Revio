@@ -29,6 +29,7 @@ import (
 	"github.com/Voltac209/Revio/internal/worker"
 )
 
+// main runs Revio in the mode named by its first argument: api, worker or migrate.
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 

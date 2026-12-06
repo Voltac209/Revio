@@ -31,6 +31,7 @@ type Limits struct {
 	MaxComments int // most comments posted (default 10)
 }
 
+// withDefaults fills in any limit left at zero.
 func (l Limits) withDefaults() Limits {
 	def := func(v *int, d int) {
 		if *v <= 0 {
@@ -284,7 +285,7 @@ func reviewBody(summary string, comments, dropped int, skipped []string, checks,
 		fmt.Fprintf(&b, "%d comments below.\n", comments)
 	}
 	if len(skipped) > 0 {
-		fmt.Fprintf(&b, "\nNot reviewed (binary, too large, or over the size limit): %s\n", strings.Join(skipped, ", "))
+		fmt.Fprintf(&b, "\nNot reviewed (binary, too large, or over the size limit): %s\n", quietMentions(strings.Join(skipped, ", ")))
 	}
 	if dropped > 0 {
 		fmt.Fprintf(&b, "\n_%d suggested comment(s) left out (outside the diff, duplicates, or over the limit)._\n", dropped)

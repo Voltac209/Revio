@@ -25,6 +25,7 @@ type breaker struct {
 	trial    bool      // a test request is in progress
 }
 
+// newBreaker makes a breaker that stops after threshold failures in a row, for cooldown.
 func newBreaker(threshold int, cooldown time.Duration) *breaker {
 	return &breaker{threshold: threshold, cooldown: cooldown, now: time.Now}
 }
@@ -41,6 +42,15 @@ func (b *breaker) Allow() bool {
 	}
 	b.trial = true // cool-down over: let exactly one request test the water
 	return true
+}
+
+// Release is called when an allowed request ended without telling us
+// anything about GitHub (e.g. the job was cancelled). If it was the test
+// request, another request may take its place.
+func (b *breaker) Release() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.trial = false
 }
 
 // Record notes whether an allowed request worked.

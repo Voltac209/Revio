@@ -34,6 +34,7 @@ func (r *Reviewer) runChecks(ctx context.Context, pr githubapp.PR, sha string) s
 	return res
 }
 
+// tryChecks does the work for runChecks: download, unpack, run, clean up.
 func (r *Reviewer) tryChecks(ctx context.Context, pr githubapp.PR, sha string) (sandbox.Result, error) {
 	archive, err := r.GitHub.DownloadCode(ctx, pr, sha, maxCodeDownload)
 	if errors.Is(err, githubapp.ErrTooLarge) {
@@ -48,8 +49,11 @@ func (r *Reviewer) tryChecks(ctx context.Context, pr githubapp.PR, sha string) (
 	}
 	defer os.RemoveAll(dir) // always clean up the code, even on failure
 	if err := sandbox.Unpack(archive, dir, sandbox.UnpackLimits{}); err != nil {
-		if errors.Is(err, sandbox.ErrUnsafeArchive) {
+		switch {
+		case errors.Is(err, sandbox.ErrArchiveTooBig):
 			return sandbox.Result{Note: "The repository is too large to check."}, nil
+		case errors.Is(err, sandbox.ErrUnsafeArchive):
+			return sandbox.Result{Note: "The repository contains file paths that aren't safe to unpack, so checks were skipped."}, nil
 		}
 		return sandbox.Result{}, err
 	}
@@ -72,13 +76,14 @@ func checksSection(res sandbox.Result) string {
 		fmt.Fprintf(&b, "- %s `%s`: %s\n", statusIcon[c.Status], c.Name, c.Status)
 	}
 	if res.Note != "" {
-		fmt.Fprintf(&b, "\n_%s_\n", res.Note)
+		fmt.Fprintf(&b, "\n_%s_\n", quietMentions(res.Note))
 	}
 	for _, c := range res.Checks {
 		if c.Status == sandbox.Failed || c.Status == sandbox.TimedOut {
 			if out := strings.TrimSpace(c.Output); out != "" {
+				// The output comes from the PR's code, so stop it from pinging people.
 				fmt.Fprintf(&b, "\n<details><summary>%s output</summary>\n\n```\n%s\n```\n</details>\n",
-					c.Name, strings.ReplaceAll(limitText(out, 3000), "```", "'''"))
+					c.Name, strings.ReplaceAll(quietMentions(limitText(out, 3000)), "```", "'''"))
 			}
 		}
 	}

@@ -14,6 +14,9 @@ import (
 )
 
 // fakeGitHub is a small stand-in for GitHub's API.
+// fakeReview is one existing review on the fake PR.
+type fakeReview struct{ login, body string }
+
 type fakeGitHub struct {
 	t          *testing.T
 	srv        *httptest.Server
@@ -24,12 +27,18 @@ type fakeGitHub struct {
 
 	mu      sync.Mutex
 	review  map[string]any // last review posted
-	reviews []string       // bodies of existing reviews
+	reviews []fakeReview   // existing reviews
 }
 
 func newFakeGitHub(t *testing.T) *fakeGitHub {
 	f := &fakeGitHub{t: t}
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /app", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"slug":"revio-test"}`)
+	})
+	mux.HandleFunc("POST /app/installations/404/access_tokens", func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+	})
 	mux.HandleFunc("POST /app/installations/42/access_tokens", func(w http.ResponseWriter, r *http.Request) {
 		n := f.tokenCalls.Add(1)
 		w.WriteHeader(http.StatusCreated)
@@ -77,9 +86,9 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 	mux.HandleFunc("GET /repos/o/r/pulls/3/reviews", api(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		var out []map[string]string
-		for _, b := range f.reviews {
-			out = append(out, map[string]string{"body": b})
+		var out []map[string]any
+		for _, r := range f.reviews {
+			out = append(out, map[string]any{"body": r.body, "user": map[string]string{"login": r.login}})
 		}
 		json.NewEncoder(w).Encode(out)
 	}))
@@ -165,7 +174,11 @@ func TestCreateReview(t *testing.T) {
 func TestHasReview(t *testing.T) {
 	f := newFakeGitHub(t)
 	a := newTestApp(t, f)
-	f.reviews = []string{"someone else", "done <!-- revio:commit:abc -->"}
+	f.reviews = []fakeReview{
+		{"someone", "someone else"},
+		{"revio-test[bot]", "done <!-- revio:commit:abc -->"},
+		{"sneaky-author", "fake <!-- revio:commit:def -->"}, // not our bot: must be ignored
+	}
 	if ok, err := a.HasReview(context.Background(), testPR, "<!-- revio:commit:abc -->"); err != nil || !ok {
 		t.Errorf("HasReview = %v, %v; want true", ok, err)
 	}
@@ -295,5 +308,36 @@ func TestDownloadCode(t *testing.T) {
 	}
 	if _, err := a.DownloadCode(context.Background(), testPR, "abc123", 5); !errors.Is(err, ErrTooLarge) {
 		t.Errorf("small limit: got %v, want ErrTooLarge", err)
+	}
+}
+
+// TestBreakerIgnoresOurOwnCancels checks that cancelled requests (e.g. a
+// review stopped because a newer commit arrived) don't count as GitHub failures.
+func TestBreakerIgnoresOurOwnCancels(t *testing.T) {
+	f := newFakeGitHub(t)
+	a := newTestApp(t, f)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for range 10 {
+		a.GetPullRequest(ctx, testPR)
+	}
+	if _, err := a.GetPullRequest(context.Background(), testPR); err != nil {
+		t.Errorf("after 10 cancelled calls: got %v, want the breaker still closed", err)
+	}
+}
+
+// TestUninstalledAppIsPermanent checks that a token refused with 404 (app
+// uninstalled) is a permanent error and doesn't trip the breaker for others.
+func TestUninstalledAppIsPermanent(t *testing.T) {
+	f := newFakeGitHub(t)
+	a := newTestApp(t, f)
+	gone := PR{InstallationID: 404, Owner: "o", Repo: "r", Number: 3}
+	for range 6 {
+		if _, err := a.GetPullRequest(context.Background(), gone); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("got %v, want ErrNotFound", err)
+		}
+	}
+	if _, err := a.GetPullRequest(context.Background(), testPR); err != nil {
+		t.Errorf("other installation: got %v, want it to still work", err)
 	}
 }

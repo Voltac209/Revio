@@ -33,6 +33,7 @@ type Config struct {
 	MaxOutput       int           // most output bytes kept per run (default 1 MB)
 }
 
+// withDefaults fills in any setting left empty.
 func (c Config) withDefaults() Config {
 	if c.Docker == "" {
 		c.Docker = "docker"
@@ -366,6 +367,8 @@ type cappedBuffer struct {
 	dropped int
 }
 
+// Write keeps what fits and counts the rest as dropped. It never fails,
+// so the program writing output is never blocked.
 func (c *cappedBuffer) Write(p []byte) (int, error) {
 	room := c.max - c.buf.Len()
 	if room > 0 {
@@ -381,6 +384,7 @@ func (c *cappedBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// String returns the kept output, noting how much was dropped.
 func (c *cappedBuffer) String() string {
 	if c.dropped > 0 {
 		return c.buf.String() + fmt.Sprintf("\n… (%d more bytes of output dropped)\n", c.dropped)

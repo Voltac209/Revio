@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // ErrInvalidPayload means the body isn't valid JSON or is missing fields we need.
@@ -21,7 +22,8 @@ type ReviewRequest struct {
 	RepoID         int64  // GitHub's permanent ID for the repository
 	RepoFullName   string // e.g. "Voltac209/Revio"
 	PRNumber       int
-	HeadSHA        string // the latest commit on the PR
+	HeadSHA        string    // the latest commit on the PR
+	UpdatedAt      time.Time // when GitHub last updated the PR; decides which commit is newest
 }
 
 // reviewActions are the pull request actions that need a new review:
@@ -43,8 +45,9 @@ type rawEvent struct {
 		FullName string `json:"full_name"`
 	} `json:"repository"`
 	PullRequest *struct {
-		Number int `json:"number"`
-		Head   struct {
+		Number    int       `json:"number"`
+		UpdatedAt time.Time `json:"updated_at"`
+		Head      struct {
 			SHA string `json:"sha"`
 		} `json:"head"`
 	} `json:"pull_request"`
@@ -79,6 +82,7 @@ func Parse(eventType string, body []byte) (Payload, error) {
 		RepoFullName:   raw.Repository.FullName,
 		PRNumber:       raw.PullRequest.Number,
 		HeadSHA:        raw.PullRequest.Head.SHA,
+		UpdatedAt:      raw.PullRequest.UpdatedAt,
 	}
 	return p, nil
 }
