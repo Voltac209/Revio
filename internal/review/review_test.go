@@ -34,6 +34,12 @@ func (f *fakeGitHub) ListFiles(context.Context, githubapp.PR) ([]githubapp.File,
 func (f *fakeGitHub) HasReview(_ context.Context, _ githubapp.PR, marker string) (bool, error) {
 	return f.reviewed && strings.Contains(f.body, marker), nil
 }
+func (f *fakeGitHub) GetFileContent(_ context.Context, _ githubapp.PR, path, _ string) (string, error) {
+	if path == "main.go" {
+		return "package main\n\nfunc main() {}\n", nil
+	}
+	return "", githubapp.ErrNotFound
+}
 func (f *fakeGitHub) CreateReview(_ context.Context, _ githubapp.PR, _ string, body string, comments []githubapp.Comment) error {
 	f.posted++
 	f.body, f.comments, f.reviewed = body, comments, true

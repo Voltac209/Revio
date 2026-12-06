@@ -1,5 +1,5 @@
-// Package review turns a review job into a review posted on GitHub.
-// For now it posts a fixed test comment; the AI review replaces that later.
+// Package review turns a review job into a review posted on GitHub. With a
+// language model set it posts an AI review; without one, a fixed test review.
 package review
 
 import (
@@ -19,13 +19,17 @@ type GitHub interface {
 	GetPullRequest(ctx context.Context, pr githubapp.PR) (githubapp.PullRequest, error)
 	ListFiles(ctx context.Context, pr githubapp.PR) ([]githubapp.File, error)
 	HasReview(ctx context.Context, pr githubapp.PR, marker string) (bool, error)
+	GetFileContent(ctx context.Context, pr githubapp.PR, path, ref string) (string, error)
 	CreateReview(ctx context.Context, pr githubapp.PR, commitSHA, body string, comments []githubapp.Comment) error
 }
 
 // Reviewer reviews pull requests.
 type Reviewer struct {
-	GitHub GitHub
-	Log    *slog.Logger
+	GitHub    GitHub
+	LLM       LLM    // nil: post a fixed test review instead of an AI one
+	ModelName string // shown at the bottom of AI reviews
+	Limits    Limits
+	Log       *slog.Logger
 }
 
 // Marker is hidden text put in every review Revio posts, naming the commit
@@ -72,9 +76,19 @@ func (r *Reviewer) Handle(ctx context.Context, job store.Job) error {
 	if err != nil {
 		return classify(err)
 	}
-	comments := testComments(files)
-	body := "**Revio** is set up and can see this pull request. " +
-		"This is a test review; automated code review isn't switched on yet.\n\n" + marker
+	var body string
+	var comments []githubapp.Comment
+	if r.LLM != nil {
+		body, comments, err = r.runAI(ctx, pr, current.Title, job.HeadSHA, files)
+		if err != nil {
+			return err
+		}
+	} else {
+		comments = testComments(files)
+		body = "**Revio** is set up and can see this pull request. " +
+			"This is a test review; automated code review isn't switched on yet.\n"
+	}
+	body += "\n" + marker
 	if err := r.GitHub.CreateReview(ctx, pr, job.HeadSHA, body, comments); err != nil {
 		return classify(err)
 	}

@@ -80,3 +80,11 @@ func TestParseBadPatch(t *testing.T) {
 		}
 	}
 }
+
+func TestNumbered(t *testing.T) {
+	got := Numbered("@@ -1,2 +1,2 @@\n a\n-b\n+c")
+	want := "@@ -1,2 +1,2 @@\n     1 | a\n-      | b\n+    2 | c\n"
+	if got != want {
+		t.Errorf("Numbered =\n%s\nwant\n%s", got, want)
+	}
+}

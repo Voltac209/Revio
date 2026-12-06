@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -21,10 +22,14 @@ type Config struct {
 	MaxAttempts int           // JOB_MAX_ATTEMPTS: tries before a job is marked DEAD (default 5)
 	JobLease    time.Duration // JOB_LEASE: how long a worker's claim on a job lasts before renewal (default 30s)
 
-	Reviewer       string // REVIEWER: "fake" (default; no GitHub calls) or "github" (posts on the PR)
+	Reviewer       string // REVIEWER: "fake" (default; no GitHub calls), "github" (test review) or "ai" (AI review)
 	AppID          int64  // GITHUB_APP_ID: the GitHub App's ID (required for REVIEWER=github)
 	PrivateKeyPath string // GITHUB_PRIVATE_KEY_PATH: the app's .pem key file (required for REVIEWER=github)
 	GitHubAPIURL   string // GITHUB_API_URL: GitHub's API address (default https://api.github.com/)
+
+	LLMBaseURL string // LLM_BASE_URL: OpenAI-style chat API address (default Groq)
+	LLMAPIKey  string // LLM_API_KEY: the provider's API key (required for REVIEWER=ai, except a local model)
+	LLMModel   string // LLM_MODEL: which model (default openai/gpt-oss-120b)
 
 	FakeFailRate    float64       // FAKE_FAIL_RATE: chance (0–1) the stand-in review fails (default 0)
 	FakeJobDuration time.Duration // FAKE_JOB_DURATION: how long the stand-in review takes (default 2s)
@@ -47,6 +52,8 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		FakeJobDuration: 2 * time.Second,
 		Reviewer:        "fake",
 		GitHubAPIURL:    "https://api.github.com/",
+		LLMBaseURL:      "https://api.groq.com/openai/v1",
+		LLMModel:        "openai/gpt-oss-120b",
 	}
 
 	if v, ok := lookup("PORT"); ok {
@@ -81,7 +88,10 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		{"JOB_MAX_ATTEMPTS", positiveInt(&cfg.MaxAttempts)},
 		{"JOB_LEASE", positiveDuration(&cfg.JobLease)},
 		{"FAKE_FAIL_RATE", fraction(&cfg.FakeFailRate)},
-		{"REVIEWER", oneOf(&cfg.Reviewer, "fake", "github")},
+		{"REVIEWER", oneOf(&cfg.Reviewer, "fake", "github", "ai")},
+		{"LLM_BASE_URL", nonEmpty(&cfg.LLMBaseURL)},
+		{"LLM_API_KEY", nonEmpty(&cfg.LLMAPIKey)},
+		{"LLM_MODEL", nonEmpty(&cfg.LLMModel)},
 		{"GITHUB_APP_ID", positiveInt64(&cfg.AppID)},
 		{"GITHUB_PRIVATE_KEY_PATH", nonEmpty(&cfg.PrivateKeyPath)},
 		{"GITHUB_API_URL", nonEmpty(&cfg.GitHubAPIURL)},
@@ -96,8 +106,13 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	}
 
 	// Posting real reviews needs the app's ID and key.
-	if cfg.Reviewer == "github" && (cfg.AppID == 0 || cfg.PrivateKeyPath == "") {
-		return Config{}, errors.New("REVIEWER=github needs GITHUB_APP_ID and GITHUB_PRIVATE_KEY_PATH")
+	if cfg.Reviewer != "fake" && (cfg.AppID == 0 || cfg.PrivateKeyPath == "") {
+		return Config{}, fmt.Errorf("REVIEWER=%s needs GITHUB_APP_ID and GITHUB_PRIVATE_KEY_PATH", cfg.Reviewer)
+	}
+	// AI reviews need an API key, unless the model runs on this machine (e.g. Ollama).
+	local := strings.HasPrefix(cfg.LLMBaseURL, "http://localhost") || strings.HasPrefix(cfg.LLMBaseURL, "http://127.0.0.1")
+	if cfg.Reviewer == "ai" && cfg.LLMAPIKey == "" && !local {
+		return Config{}, errors.New("REVIEWER=ai needs LLM_API_KEY")
 	}
 
 	return cfg, nil

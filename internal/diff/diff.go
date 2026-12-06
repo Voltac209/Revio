@@ -85,3 +85,36 @@ func (p *Patch) CanComment(line int, side string) bool {
 func (p *Patch) AddedLines() []int {
 	return append([]int(nil), p.added...)
 }
+
+// Numbered rewrites a patch so each line shows its new-file line number,
+// which is the number a review comment must use. Deleted lines have no new
+// number and are shown with "-". Example:
+//
+//	  12 | unchanged line
+//	+ 13 | added line
+//	-    | deleted line
+func Numbered(patch string) string {
+	var b strings.Builder
+	var newLine int
+	for _, line := range strings.Split(patch, "\n") {
+		if m := hunkHeader.FindStringSubmatch(line); m != nil {
+			newLine, _ = strconv.Atoi(m[3])
+			b.WriteString(line + "\n")
+			continue
+		}
+		if line == "" || strings.HasPrefix(line, `\`) {
+			continue
+		}
+		switch line[0] {
+		case '+':
+			fmt.Fprintf(&b, "+ %4d | %s\n", newLine, line[1:])
+			newLine++
+		case '-':
+			fmt.Fprintf(&b, "-      | %s\n", line[1:])
+		default:
+			fmt.Fprintf(&b, "  %4d | %s\n", newLine, line[min(1, len(line)):])
+			newLine++
+		}
+	}
+	return b.String()
+}
