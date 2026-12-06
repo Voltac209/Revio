@@ -1,6 +1,7 @@
 // Command revio starts Revio.
 //
 //	revio api       run the web server (default)
+//	revio worker    run review jobs from the queue
 //	revio migrate   update the database tables, then exit
 package main
 
@@ -20,6 +21,7 @@ import (
 	"github.com/Voltac209/Revio/internal/config"
 	"github.com/Voltac209/Revio/internal/server"
 	"github.com/Voltac209/Revio/internal/store"
+	"github.com/Voltac209/Revio/internal/worker"
 )
 
 func main() {
@@ -66,9 +68,39 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 		return nil
 	case "api":
 		return serve(ctx, cfg, server.New(db, cfg.WebhookSecret, log), log)
+	case "worker":
+		return work(ctx, cfg, db, log)
 	default:
-		return fmt.Errorf("unknown mode %q (want api or migrate)", mode)
+		return fmt.Errorf("unknown mode %q (want api, worker or migrate)", mode)
 	}
+}
+
+// work runs the worker pool until the app is told to stop. Running jobs get
+// up to ShutdownTimeout to finish; any still running after that are picked
+// up again by another worker once their claim runs out.
+func work(ctx context.Context, cfg config.Config, db *store.Store, log *slog.Logger) error {
+	// A stand-in review for now; the real one replaces it later.
+	handler := worker.FakeHandler(cfg.FakeFailRate, cfg.FakeJobDuration, log)
+	pool := worker.New(db, handler, worker.Config{
+		Workers:     cfg.Workers,
+		MaxAttempts: cfg.MaxAttempts,
+		Lease:       cfg.JobLease,
+	}, log)
+
+	done := make(chan struct{})
+	go func() {
+		pool.Run(ctx)
+		close(done)
+	}()
+
+	<-ctx.Done()
+	log.Info("shutdown signal received, finishing running jobs", "timeout", cfg.ShutdownTimeout.String())
+	select {
+	case <-done:
+	case <-time.After(cfg.ShutdownTimeout):
+		log.Warn("jobs still running at shutdown; they'll be retried after their claim runs out")
+	}
+	return nil
 }
 
 // serve runs the web server until the app is told to stop. Then it lets

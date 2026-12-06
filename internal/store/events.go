@@ -30,7 +30,8 @@ type NewJob struct {
 //
 // It returns saved=false (and no error) if this delivery was already saved
 // before; then nothing is written. A job for a commit that already has one
-// is skipped too.
+// is skipped too. A new job replaces any unfinished job for an older commit
+// of the same PR (see queueJob).
 func (s *Store) SaveEvent(ctx context.Context, e Event, job *NewJob) (saved bool, err error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -58,14 +59,8 @@ func (s *Store) SaveEvent(ctx context.Context, e Event, job *NewJob) (saved bool
 	}
 
 	if job != nil {
-		_, err = tx.Exec(ctx, `
-			INSERT INTO review_jobs (event_id, installation_id, repo_id, repo_full_name, pr_number, head_sha)
-			VALUES ($1, $2, $3, $4, $5, $6)
-			ON CONFLICT (repo_id, pr_number, head_sha) DO NOTHING`,
-			eventID, job.InstallationID, job.RepoID, job.RepoFullName, job.PRNumber, job.HeadSHA,
-		)
-		if err != nil {
-			return false, fmt.Errorf("insert job: %w", err)
+		if err := queueJob(ctx, tx, eventID, job); err != nil {
+			return false, err
 		}
 	}
 
@@ -73,4 +68,36 @@ func (s *Store) SaveEvent(ctx context.Context, e Event, job *NewJob) (saved bool
 		return false, fmt.Errorf("commit: %w", err)
 	}
 	return true, nil
+}
+
+// queueJob adds a review job for one commit. If it's a new commit, any
+// unfinished jobs for older commits of the same PR are marked SUPERSEDED:
+// reviewing old code is wasted work. A worker running one of them notices
+// when it next renews its claim, and stops.
+func queueJob(ctx context.Context, tx pgx.Tx, eventID int64, job *NewJob) error {
+	var jobID int64
+	err := tx.QueryRow(ctx, `
+		INSERT INTO review_jobs (event_id, installation_id, repo_id, repo_full_name, pr_number, head_sha)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT (repo_id, pr_number, head_sha) DO NOTHING
+		RETURNING id`,
+		eventID, job.InstallationID, job.RepoID, job.RepoFullName, job.PRNumber, job.HeadSHA,
+	).Scan(&jobID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil // this commit already has a job
+	}
+	if err != nil {
+		return fmt.Errorf("insert job: %w", err)
+	}
+
+	_, err = tx.Exec(ctx, `
+		UPDATE review_jobs
+		SET state = 'SUPERSEDED', locked_by = NULL, locked_until = NULL,
+		    updated_at = now(), finished_at = now()
+		WHERE repo_id = $1 AND pr_number = $2 AND id <> $3 AND state IN ('QUEUED', 'RUNNING')`,
+		job.RepoID, job.PRNumber, jobID)
+	if err != nil {
+		return fmt.Errorf("supersede old jobs: %w", err)
+	}
+	return nil
 }

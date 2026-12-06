@@ -28,6 +28,10 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.WebhookSecret != "s" {
 		t.Errorf("WebhookSecret = %q, want %q", cfg.WebhookSecret, "s")
 	}
+	if cfg.Workers != 4 || cfg.MaxAttempts != 5 || cfg.JobLease != 30*time.Second ||
+		cfg.FakeFailRate != 0 || cfg.FakeJobDuration != 2*time.Second {
+		t.Errorf("worker defaults = %+v", cfg)
+	}
 }
 
 func TestLoadOverrides(t *testing.T) {
@@ -36,11 +40,17 @@ func TestLoadOverrides(t *testing.T) {
 		"GITHUB_WEBHOOK_SECRET": "s",
 		"PORT":                  "9000",
 		"SHUTDOWN_TIMEOUT":      "3s",
+		"WORKER_COUNT":          "8",
+		"JOB_MAX_ATTEMPTS":      "3",
+		"JOB_LEASE":             "1m",
+		"FAKE_FAIL_RATE":        "0.5",
+		"FAKE_JOB_DURATION":     "100ms",
 	}))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.Port != 9000 || cfg.ShutdownTimeout != 3*time.Second {
+	if cfg.Port != 9000 || cfg.ShutdownTimeout != 3*time.Second || cfg.Workers != 8 || cfg.MaxAttempts != 3 ||
+		cfg.JobLease != time.Minute || cfg.FakeFailRate != 0.5 || cfg.FakeJobDuration != 100*time.Millisecond {
 		t.Errorf("got %+v", cfg)
 	}
 }
@@ -60,6 +70,10 @@ func TestLoadErrors(t *testing.T) {
 		{name: "port too big", env: map[string]string{"DATABASE_URL": "x", "GITHUB_WEBHOOK_SECRET": "s", "PORT": "65536"}, outOfRange: true},
 		{name: "bad timeout", env: map[string]string{"DATABASE_URL": "x", "GITHUB_WEBHOOK_SECRET": "s", "SHUTDOWN_TIMEOUT": "soon"}},
 		{name: "negative timeout", env: map[string]string{"DATABASE_URL": "x", "GITHUB_WEBHOOK_SECRET": "s", "SHUTDOWN_TIMEOUT": "-1s"}},
+		{name: "zero workers", env: map[string]string{"DATABASE_URL": "x", "GITHUB_WEBHOOK_SECRET": "s", "WORKER_COUNT": "0"}},
+		{name: "bad max attempts", env: map[string]string{"DATABASE_URL": "x", "GITHUB_WEBHOOK_SECRET": "s", "JOB_MAX_ATTEMPTS": "lots"}},
+		{name: "zero lease", env: map[string]string{"DATABASE_URL": "x", "GITHUB_WEBHOOK_SECRET": "s", "JOB_LEASE": "0s"}},
+		{name: "fail rate above 1", env: map[string]string{"DATABASE_URL": "x", "GITHUB_WEBHOOK_SECRET": "s", "FAKE_FAIL_RATE": "1.5"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
