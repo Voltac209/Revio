@@ -4,7 +4,7 @@ export
 
 .PHONY: up down migrate run worker test psql smee
 
-up:      ## start Postgres and wait until it's healthy
+up:      ## start Postgres and RabbitMQ and wait until they're healthy
 	docker compose up -d --wait
 
 down:    ## stop containers (data is kept)

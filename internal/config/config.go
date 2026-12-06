@@ -15,6 +15,8 @@ type Config struct {
 	ShutdownTimeout time.Duration // SHUTDOWN_TIMEOUT: how long to wait for requests when stopping (default 10s)
 	WebhookSecret   string        // GITHUB_WEBHOOK_SECRET: shared secret GitHub signs webhooks with (required)
 
+	Queue       string        // QUEUE: how workers get jobs: "rabbitmq" (default) or "postgres" (polling)
+	RabbitURL   string        // RABBITMQ_URL: where to find RabbitMQ (default: the local dev one)
 	Workers     int           // WORKER_COUNT: jobs the worker runs at once (default 4)
 	MaxAttempts int           // JOB_MAX_ATTEMPTS: tries before a job is marked DEAD (default 5)
 	JobLease    time.Duration // JOB_LEASE: how long a worker's claim on a job lasts before renewal (default 30s)
@@ -32,6 +34,8 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	cfg := Config{
 		Port:            8080,
 		ShutdownTimeout: 10 * time.Second,
+		Queue:           "rabbitmq",
+		RabbitURL:       "amqp://revio:revio@localhost:5672/",
 		Workers:         4,
 		MaxAttempts:     5,
 		JobLease:        30 * time.Second,
@@ -64,6 +68,8 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		parse func(string) error
 	}{
 		{"SHUTDOWN_TIMEOUT", positiveDuration(&cfg.ShutdownTimeout)},
+		{"QUEUE", oneOf(&cfg.Queue, "rabbitmq", "postgres")},
+		{"RABBITMQ_URL", nonEmpty(&cfg.RabbitURL)},
 		{"WORKER_COUNT", positiveInt(&cfg.Workers)},
 		{"JOB_MAX_ATTEMPTS", positiveInt(&cfg.MaxAttempts)},
 		{"JOB_LEASE", positiveDuration(&cfg.JobLease)},
@@ -79,6 +85,30 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	}
 
 	return cfg, nil
+}
+
+// oneOf accepts only one of the allowed words.
+func oneOf(dst *string, allowed ...string) func(string) error {
+	return func(s string) error {
+		for _, a := range allowed {
+			if s == a {
+				*dst = s
+				return nil
+			}
+		}
+		return fmt.Errorf("%q is not one of %v", s, allowed)
+	}
+}
+
+// nonEmpty accepts any text except an empty string.
+func nonEmpty(dst *string) func(string) error {
+	return func(s string) error {
+		if s == "" {
+			return errors.New("must not be empty")
+		}
+		*dst = s
+		return nil
+	}
 }
 
 // positiveDuration reads text like "30s" into *dst; it must be above zero.

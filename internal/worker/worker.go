@@ -1,12 +1,12 @@
-// Package worker runs review jobs from the queue: it claims ready jobs,
-// runs them, and records the result, retrying failures.
+// Package worker runs review jobs from the queue: it gets jobs from a
+// Source (Postgres polling or RabbitMQ), runs them, and records the result,
+// retrying failures.
 package worker
 
 import (
 	"context"
 	"fmt"
 	"log/slog"
-	"math/rand/v2"
 	"os"
 	"sync"
 	"time"
@@ -14,10 +14,9 @@ import (
 	"github.com/Voltac209/Revio/internal/store"
 )
 
-// Store is what the worker needs from the database.
+// Store is what the worker needs from the database to record results.
 // Tests pass a fake one.
 type Store interface {
-	ClaimJobs(ctx context.Context, workerID string, n int, lease time.Duration) ([]store.Job, error)
 	ExtendLease(ctx context.Context, jobID int64, workerID string, lease time.Duration) (bool, error)
 	CompleteJob(ctx context.Context, jobID int64, workerID string) (bool, error)
 	RetryJob(ctx context.Context, jobID int64, workerID string, delay time.Duration, reason string) (bool, error)
@@ -29,12 +28,19 @@ type Store interface {
 // "this attempt failed"; the job is retried until it runs out of tries.
 type Handler func(ctx context.Context, job store.Job) error
 
+// Source hands claimed jobs to workers.
+type Source interface {
+	// Next waits for a job and claims it for workerID (marks it RUNNING).
+	// ok is false once ctx is cancelled. done must be called after the
+	// job's result has been saved.
+	Next(ctx context.Context, workerID string, lease time.Duration) (job store.Job, done func(), ok bool)
+}
+
 // Config controls how the pool runs. Zero values get sensible defaults.
 type Config struct {
 	Workers      int           // how many jobs run at once (default 4)
 	MaxAttempts  int           // tries before a job is marked DEAD (default 5)
 	Lease        time.Duration // how long a claim lasts before it must be renewed (default 30s)
-	PollInterval time.Duration // how often idle workers check for new jobs (default 1s)
 	ReapInterval time.Duration // how often to look for jobs whose worker died (default: Lease)
 	Backoff      Backoff       // wait before each retry (default 5s doubling, up to 10m)
 }
@@ -42,6 +48,7 @@ type Config struct {
 // Pool is a group of workers taking jobs from the same queue.
 type Pool struct {
 	store  Store
+	source Source
 	handle Handler
 	cfg    Config
 	name   string // identifies this process in the job's locked_by column
@@ -49,7 +56,7 @@ type Pool struct {
 }
 
 // New creates a Pool, filling in defaults for any unset Config values.
-func New(st Store, h Handler, cfg Config, log *slog.Logger) *Pool {
+func New(st Store, src Source, h Handler, cfg Config, log *slog.Logger) *Pool {
 	if cfg.Workers <= 0 {
 		cfg.Workers = 4
 	}
@@ -59,9 +66,6 @@ func New(st Store, h Handler, cfg Config, log *slog.Logger) *Pool {
 	if cfg.Lease <= 0 {
 		cfg.Lease = 30 * time.Second
 	}
-	if cfg.PollInterval <= 0 {
-		cfg.PollInterval = time.Second
-	}
 	if cfg.ReapInterval <= 0 {
 		cfg.ReapInterval = cfg.Lease
 	}
@@ -69,7 +73,7 @@ func New(st Store, h Handler, cfg Config, log *slog.Logger) *Pool {
 		cfg.Backoff = ExpBackoff(5*time.Second, 10*time.Minute)
 	}
 	host, _ := os.Hostname()
-	return &Pool{store: st, handle: h, cfg: cfg, name: fmt.Sprintf("%s-%d", host, os.Getpid()), log: log}
+	return &Pool{store: st, source: src, handle: h, cfg: cfg, name: fmt.Sprintf("%s-%d", host, os.Getpid()), log: log}
 }
 
 // Run starts the workers and the reaper, and blocks until ctx is cancelled
@@ -93,33 +97,16 @@ func (p *Pool) Run(ctx context.Context) {
 	p.log.Info("worker pool stopped")
 }
 
-// workLoop is one worker: claim a job, run it, repeat. It stops claiming
-// once ctx is cancelled.
+// workLoop is one worker: get a job, run it, repeat. It stops taking new
+// jobs once ctx is cancelled.
 func (p *Pool) workLoop(ctx context.Context, workerID string) {
-	for ctx.Err() == nil {
-		jobs, err := p.store.ClaimJobs(ctx, workerID, 1, p.cfg.Lease)
-		if err != nil {
-			if ctx.Err() == nil {
-				p.log.Error("claiming jobs failed", "worker", workerID, "err", err)
-			}
-			p.sleep(ctx)
-			continue
+	for {
+		job, done, ok := p.source.Next(ctx, workerID, p.cfg.Lease)
+		if !ok {
+			return
 		}
-		if len(jobs) == 0 {
-			p.sleep(ctx)
-			continue
-		}
-		p.process(ctx, workerID, jobs[0])
-	}
-}
-
-// sleep waits about one poll interval, or less if ctx is cancelled.
-// The small random extra keeps idle workers from all checking at once.
-func (p *Pool) sleep(ctx context.Context) {
-	wait := p.cfg.PollInterval + rand.N(p.cfg.PollInterval/4+1)
-	select {
-	case <-time.After(wait):
-	case <-ctx.Done():
+		p.process(ctx, workerID, job)
+		done()
 	}
 }
 

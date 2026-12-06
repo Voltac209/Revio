@@ -233,16 +233,16 @@ Concepts: transactions and isolation, row locks, `FOR UPDATE SKIP LOCKED`, lost 
 
 Concepts: queue vs log (RabbitMQ vs Kafka), exchanges/queues/bindings, acks/nacks and redelivery, prefetch, durable queues + persistent messages + publisher confirms, dead-letter exchanges, delayed retry via TTL queues, the dual-write problem, outbox pattern, two sources of truth.
 
-- [ ] `[setup]` RabbitMQ (with management UI) in Docker Compose
+- [x] `[setup]` RabbitMQ (with management UI) in Docker Compose
 - [ ] `[pair]` Demonstrate the dual-write bug: commit to Postgres, then crash before publishing → job lost forever
-- [ ] `[you]` Outbox: webhook transaction writes event + job + `outbox` row; a relay publishes with publisher confirms, then marks the row sent
-- [ ] `[pair]` Consumer with manual acks, prefetch 1, `amqp091-go` client (dependency justified: AMQP protocol client)
-- [ ] `[you]` Retries: retry queue with per-message TTL dead-lettering back to the main queue; after max attempts → dead-letter queue; job state updated in Postgres
-- [ ] `[you]` Idempotent consumer: on every delivery, check job state in Postgres before working (redelivered message for a SUCCEEDED/SUPERSEDED job → ack and skip)
-- [ ] `[pair]` Poison message: malformed payload goes to the DLQ instead of looping
-- [ ] ADR-0006: Postgres queue vs RabbitMQ — an honest comparison using what you measured in Weeks 2–3
-- [ ] ADR-0007: Outbox pattern & end-to-end delivery guarantees
-- [ ] Failure review: RabbitMQ down while webhooks arrive? Relay publishes then crashes before marking sent? Postgres says SUCCEEDED but the message is redelivered? Worker holds a message for 2 minutes then dies?
+- [x] `[you]` Outbox: webhook transaction writes event + job + `outbox` row; a relay publishes with publisher confirms, then marks the row sent
+- [x] `[pair]` Consumer with manual acks, prefetch 1, `amqp091-go` client (dependency justified: AMQP protocol client)
+- [x] `[you]` Retries: retry queue with per-message TTL dead-lettering back to the main queue; after max attempts → dead-letter queue; job state updated in Postgres
+- [x] `[you]` Idempotent consumer: on every delivery, check job state in Postgres before working (redelivered message for a SUCCEEDED/SUPERSEDED job → ack and skip)
+- [x] `[pair]` Poison message: malformed payload goes to the DLQ instead of looping
+- [x] ADR-0006: Postgres queue vs RabbitMQ — an honest comparison using what you measured in Weeks 2–3
+- [x] ADR-0007: Outbox pattern & end-to-end delivery guarantees
+- [x] Failure review: RabbitMQ down while webhooks arrive? Relay publishes then crashes before marking sent? Postgres says SUCCEEDED but the message is redelivered? Worker holds a message for 2 minutes then dies?
 
 **Deliverable:** same end-to-end flow via RabbitMQ; stop RabbitMQ, send webhooks, start it again → every job is still processed exactly once *in effect*.
 **LLD tie-in:** Producer–Consumer, Observer/pub-sub; the outbox relay as a small background worker.
@@ -275,7 +275,7 @@ Concepts: pagination, GitHub rate limits, token bucket, caching and invalidation
 
 Concepts: tool calling, agent loops, non-determinism, context windows and token budgets, structured output + validation, why agent loops need hard stops.
 
-- [ ] ADR-0009: LLM provider & model (quality vs cost vs latency; tool-calling support; official Go SDK available?)
+- [ ] ADR-0009: LLM provider & model (quality vs latency; tool-calling support; official Go SDK available?). **Must be free to use** (free API tier or run locally); open source not required
 - [ ] `[pair]` One raw API call with one tool, by hand, to see the request/response shape
 - [ ] `[pair]` `Tool` interface + registry; tools: `get_diff`, `read_file`, `search_code`, `list_files`
 - [ ] `[you]` Agent loop: max steps, token budget, timeout via `context.WithTimeout`, cancellation on supersede
@@ -369,7 +369,7 @@ If a week overruns, cut in this order: Week 6 sandbox (keep lint only), Week 7 L
 
 ## 8. Current status & next steps
 
-**Status (2026-12-06):** webhook receiver and Postgres job queue + worker built, tested and pushed.
+**Status (2026-12-06):** webhook receiver, job queue + worker, and RabbitMQ delivery with an outbox built and tested.
 
 Done:
 - [x] Project brief and working agreement
@@ -410,6 +410,19 @@ Week 2 — done (2026-12-06), core logic written by Claude at the user's request
 - [x] ADR-0005
 - [x] Tests: concurrent claims (each job once), retry/kill/complete ownership, reaper, supersede; worker pool with fake store
 - [x] End-to-end: always-failing handler → retries with growing random delays → DEAD after 3; `kill -9` mid-job → reaper recovers it, succeeds on attempt 2; new commit stops the old review within 2s
+
+Week 3 — done (2026-12-06), core logic written by Claude at the user's request:
+- [x] RabbitMQ 4 (with dashboard) in Docker Compose; `amqp091-go` v1.17.0 (the official Go AMQP client; needs Go 1.20+)
+- [x] Outbox table (migration `00004`), written in the same transaction as new jobs, retries and reaper rescues; relay with publisher confirms and `SKIP LOCKED`
+- [x] Consumer: manual acks after the result is saved, prefetch = number of workers, claim by job ID, skip jobs that aren't QUEUED
+- [x] Retries via outbox `publish_after` instead of a TTL retry queue (ADR-0006 explains why)
+- [x] Dead-letter queue for unreadable messages
+- [x] Reconnects to RabbitMQ with growing waits; startup backfill for QUEUED jobs without a message
+- [x] `QUEUE=postgres` keeps the polling mode as a fallback
+- [x] ADR-0006 and ADR-0007 (with the failure review)
+- [x] Tests: outbox writes, relay locking, claim by ID, backfill; real RabbitMQ publish/consume and dead-lettering; message handling with a fake acknowledger
+- [x] End-to-end: RabbitMQ stopped while 3 webhooks arrive → all accepted, all run after restart; duplicate skipped; unreadable → dead-letter queue; `kill -9` → recovered on attempt 2; always failing → DEAD after 3
+- [ ] Dual-write bug demo (skipped: no study activities)
 
 Later:
 - [ ] DESIGN.md §2.2 and §3

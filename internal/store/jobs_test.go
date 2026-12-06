@@ -10,7 +10,7 @@ import (
 // emptyQueue clears all jobs and events so claim tests only see their own jobs.
 func emptyQueue(t *testing.T, s *Store) {
 	t.Helper()
-	if _, err := s.pool.Exec(context.Background(), `TRUNCATE review_jobs, webhook_events`); err != nil {
+	if _, err := s.pool.Exec(context.Background(), `TRUNCATE outbox, review_jobs, webhook_events`); err != nil {
 		t.Fatalf("empty queue: %v", err)
 	}
 }

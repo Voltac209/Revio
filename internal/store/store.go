@@ -24,8 +24,14 @@ var migrations embed.FS
 // Store talks to Postgres. It keeps a few connections open and reuses them,
 // which is much faster than connecting fresh for every query.
 type Store struct {
-	pool *pgxpool.Pool
+	pool   *pgxpool.Pool
+	outbox bool // also write an outbox row whenever a job becomes ready to run
 }
+
+// EnableOutbox makes every job that becomes ready (new, retried or rescued)
+// also get an outbox row, so the relay can send it to RabbitMQ.
+// Leave it off when workers take jobs straight from Postgres.
+func (s *Store) EnableOutbox() { s.outbox = true }
 
 // Open connects to Postgres and checks that it answers.
 func Open(ctx context.Context, databaseURL string) (*Store, error) {

@@ -96,7 +96,6 @@ func testConfig() Config {
 		Workers:      2,
 		MaxAttempts:  3,
 		Lease:        60 * time.Millisecond,
-		PollInterval: 5 * time.Millisecond,
 		ReapInterval: 10 * time.Millisecond,
 		Backoff:      func(attempt int) time.Duration { return time.Duration(attempt) * time.Second },
 	}
@@ -104,13 +103,18 @@ func testConfig() Config {
 
 var quietLog = slog.New(slog.NewTextHandler(io.Discard, nil))
 
+// newTestPool makes a pool that polls the fake store for jobs.
+func newTestPool(st *fakeStore, h Handler, cfg Config) *Pool {
+	return New(st, &PollSource{Store: st, Interval: 5 * time.Millisecond, Log: quietLog}, h, cfg, quietLog)
+}
+
 // runPool runs the pool until done() is true (or 2s pass), then stops it.
 func runPool(t *testing.T, st *fakeStore, h Handler, cfg Config, done func() bool) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	stopped := make(chan struct{})
 	go func() {
-		New(st, h, cfg, quietLog).Run(ctx)
+		newTestPool(st, h, cfg).Run(ctx)
 		close(stopped)
 	}()
 	deadline := time.Now().Add(2 * time.Second)
@@ -227,7 +231,7 @@ func TestPoolFinishesRunningJobOnShutdown(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	stopped := make(chan struct{})
 	go func() {
-		New(st, h, testConfig(), quietLog).Run(ctx)
+		newTestPool(st, h, testConfig()).Run(ctx)
 		close(stopped)
 	}()
 	<-started

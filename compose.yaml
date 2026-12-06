@@ -1,4 +1,4 @@
-# Runs Postgres locally for development. Start it with: make up
+# Runs Postgres and RabbitMQ locally for development. Start them with: make up
 services:
   postgres:
     image: postgres:17
@@ -19,5 +19,23 @@ services:
       timeout: 3s
       retries: 15
 
+  rabbitmq:
+    image: rabbitmq:4-management
+    environment:
+      RABBITMQ_DEFAULT_USER: revio
+      RABBITMQ_DEFAULT_PASS: revio # local dev only
+    ports:
+      - "5672:5672"   # where the app connects
+      - "15672:15672" # web dashboard: http://localhost:15672 (revio / revio)
+    volumes:
+      # Keeps queued messages when the container stops.
+      - rabbitdata:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+
 volumes:
   pgdata:
+  rabbitdata:
