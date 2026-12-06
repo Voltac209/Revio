@@ -64,6 +64,16 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 		w.Header().Set("Link", fmt.Sprintf(`<%s/repos/o/r/pulls/3/files?page=2>; rel="next"`, f.srv.URL))
 		fmt.Fprint(w, `[{"filename":"a.go","status":"modified","patch":"@@ -1 +1 @@\n-a\n+b"}]`)
 	}))
+	mux.HandleFunc("GET /repos/o/r/tarball/abc123", api(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, f.srv.URL+"/codeload/o/r/abc123", http.StatusFound)
+	}))
+	mux.HandleFunc("GET /codeload/o/r/abc123", func(w http.ResponseWriter, r *http.Request) {
+		// The signed download link needs no token.
+		if r.Header.Get("Authorization") != "" {
+			t.Errorf("download sent an Authorization header")
+		}
+		w.Write([]byte("archive-bytes"))
+	})
 	mux.HandleFunc("GET /repos/o/r/pulls/3/reviews", api(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -274,5 +284,16 @@ func TestGetFileContentIsCached(t *testing.T) {
 	}
 	if n := f.apiCalls.Load(); n != 1 {
 		t.Errorf("API calls = %d for 3 reads of one file, want 1", n)
+	}
+}
+
+func TestDownloadCode(t *testing.T) {
+	a := newTestApp(t, newFakeGitHub(t))
+	data, err := a.DownloadCode(context.Background(), testPR, "abc123", 100)
+	if err != nil || string(data) != "archive-bytes" {
+		t.Fatalf("DownloadCode = %q, %v", data, err)
+	}
+	if _, err := a.DownloadCode(context.Background(), testPR, "abc123", 5); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("small limit: got %v, want ErrTooLarge", err)
 	}
 }

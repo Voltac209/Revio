@@ -31,6 +31,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.LLMBaseURL != "https://api.groq.com/openai/v1" || cfg.LLMModel != "openai/gpt-oss-120b" {
 		t.Errorf("llm defaults = %q, %q", cfg.LLMBaseURL, cfg.LLMModel)
 	}
+	if cfg.Sandbox != "off" || cfg.SandboxImage != "golang:1.25" || cfg.SandboxTimeout != 3*time.Minute {
+		t.Errorf("sandbox defaults = %q, %q, %s", cfg.Sandbox, cfg.SandboxImage, cfg.SandboxTimeout)
+	}
 	if cfg.Reviewer != "fake" || cfg.GitHubAPIURL != "https://api.github.com/" {
 		t.Errorf("reviewer defaults = %q, %q", cfg.Reviewer, cfg.GitHubAPIURL)
 	}
@@ -89,6 +92,8 @@ func TestLoadErrors(t *testing.T) {
 		{name: "unknown queue", env: map[string]string{"DATABASE_URL": "x", "GITHUB_WEBHOOK_SECRET": "s", "QUEUE": "kafka"}},
 		{name: "empty rabbitmq url", env: map[string]string{"DATABASE_URL": "x", "GITHUB_WEBHOOK_SECRET": "s", "RABBITMQ_URL": ""}},
 		{name: "ai reviewer without llm key", env: map[string]string{"DATABASE_URL": "x", "GITHUB_WEBHOOK_SECRET": "s", "REVIEWER": "ai", "GITHUB_APP_ID": "1", "GITHUB_PRIVATE_KEY_PATH": "k.pem"}},
+		{name: "unknown sandbox", env: map[string]string{"DATABASE_URL": "x", "GITHUB_WEBHOOK_SECRET": "s", "SANDBOX": "vm"}},
+		{name: "bad sandbox timeout", env: map[string]string{"DATABASE_URL": "x", "GITHUB_WEBHOOK_SECRET": "s", "SANDBOX_TIMEOUT": "0s"}},
 		{name: "unknown reviewer", env: map[string]string{"DATABASE_URL": "x", "GITHUB_WEBHOOK_SECRET": "s", "REVIEWER": "human"}},
 		{name: "github reviewer without key", env: map[string]string{"DATABASE_URL": "x", "GITHUB_WEBHOOK_SECRET": "s", "REVIEWER": "github", "GITHUB_APP_ID": "1"}},
 		{name: "github reviewer without app id", env: map[string]string{"DATABASE_URL": "x", "GITHUB_WEBHOOK_SECRET": "s", "REVIEWER": "github", "GITHUB_PRIVATE_KEY_PATH": "k.pem"}},

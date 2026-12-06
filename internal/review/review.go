@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/Voltac209/Revio/internal/diff"
 	"github.com/Voltac209/Revio/internal/githubapp"
+	"github.com/Voltac209/Revio/internal/sandbox"
 	"github.com/Voltac209/Revio/internal/store"
 	"github.com/Voltac209/Revio/internal/worker"
 )
@@ -20,6 +22,7 @@ type GitHub interface {
 	ListFiles(ctx context.Context, pr githubapp.PR) ([]githubapp.File, error)
 	HasReview(ctx context.Context, pr githubapp.PR, marker string) (bool, error)
 	GetFileContent(ctx context.Context, pr githubapp.PR, path, ref string) (string, error)
+	DownloadCode(ctx context.Context, pr githubapp.PR, ref string, maxBytes int64) ([]byte, error)
 	CreateReview(ctx context.Context, pr githubapp.PR, commitSHA, body string, comments []githubapp.Comment) error
 }
 
@@ -29,6 +32,7 @@ type Reviewer struct {
 	LLM       LLM    // nil: post a fixed test review instead of an AI one
 	ModelName string // shown at the bottom of AI reviews
 	Limits    Limits
+	Sandbox   Sandbox // nil: don't run the repository's checks
 	Log       *slog.Logger
 }
 
@@ -76,17 +80,23 @@ func (r *Reviewer) Handle(ctx context.Context, job store.Job) error {
 	if err != nil {
 		return classify(err)
 	}
+	var checks sandbox.Result
+	if r.Sandbox != nil {
+		checks = r.runChecks(ctx, pr, job.HeadSHA)
+		log.Info("checks finished", "summary", checkSummary(checks))
+	}
+
 	var body string
 	var comments []githubapp.Comment
 	if r.LLM != nil {
-		body, comments, err = r.runAI(ctx, pr, current.Title, job.HeadSHA, files)
+		body, comments, err = r.runAI(ctx, pr, current.Title, job.HeadSHA, files, checks)
 		if err != nil {
 			return err
 		}
 	} else {
 		comments = testComments(files)
 		body = "**Revio** is set up and can see this pull request. " +
-			"This is a test review; automated code review isn't switched on yet.\n"
+			"This is a test review; automated code review isn't switched on yet.\n" + checksSection(checks)
 	}
 	body += "\n" + marker
 	if err := r.GitHub.CreateReview(ctx, pr, job.HeadSHA, body, comments); err != nil {
@@ -132,4 +142,16 @@ func short(sha string) string {
 		return sha[:7]
 	}
 	return sha
+}
+
+// checkSummary lists each check and its status for the logs, e.g. "gofmt=passed go vet=failed".
+func checkSummary(res sandbox.Result) string {
+	var parts []string
+	for _, c := range res.Checks {
+		parts = append(parts, c.Name+"="+c.Status)
+	}
+	if len(parts) == 0 {
+		return res.Note
+	}
+	return strings.Join(parts, " ")
 }

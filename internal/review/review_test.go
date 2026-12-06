@@ -15,10 +15,12 @@ import (
 
 // fakeGitHub records what the reviewer asked for and posted.
 type fakeGitHub struct {
-	pr       githubapp.PullRequest
-	files    []githubapp.File
-	reviewed bool
-	getErr   error
+	archive    []byte
+	archiveErr error
+	pr         githubapp.PullRequest
+	files      []githubapp.File
+	reviewed   bool
+	getErr     error
 
 	posted   int
 	body     string
@@ -39,6 +41,9 @@ func (f *fakeGitHub) GetFileContent(_ context.Context, _ githubapp.PR, path, _ s
 		return "package main\n\nfunc main() {}\n", nil
 	}
 	return "", githubapp.ErrNotFound
+}
+func (f *fakeGitHub) DownloadCode(context.Context, githubapp.PR, string, int64) ([]byte, error) {
+	return f.archive, f.archiveErr
 }
 func (f *fakeGitHub) CreateReview(_ context.Context, _ githubapp.PR, _ string, body string, comments []githubapp.Comment) error {
 	f.posted++

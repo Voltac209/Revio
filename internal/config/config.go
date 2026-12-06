@@ -31,6 +31,10 @@ type Config struct {
 	LLMAPIKey  string // LLM_API_KEY: the provider's API key (required for REVIEWER=ai, except a local model)
 	LLMModel   string // LLM_MODEL: which model (default openai/gpt-oss-120b)
 
+	Sandbox        string        // SANDBOX: "off" (default) or "docker" (run the repo's checks in a container)
+	SandboxImage   string        // SANDBOX_IMAGE: container image with Go (default golang:1.25)
+	SandboxTimeout time.Duration // SANDBOX_TIMEOUT: most time for the checks (default 3m)
+
 	FakeFailRate    float64       // FAKE_FAIL_RATE: chance (0–1) the stand-in review fails (default 0)
 	FakeJobDuration time.Duration // FAKE_JOB_DURATION: how long the stand-in review takes (default 2s)
 }
@@ -54,6 +58,9 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		GitHubAPIURL:    "https://api.github.com/",
 		LLMBaseURL:      "https://api.groq.com/openai/v1",
 		LLMModel:        "openai/gpt-oss-120b",
+		Sandbox:         "off",
+		SandboxImage:    "golang:1.25",
+		SandboxTimeout:  3 * time.Minute,
 	}
 
 	if v, ok := lookup("PORT"); ok {
@@ -92,6 +99,9 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		{"LLM_BASE_URL", nonEmpty(&cfg.LLMBaseURL)},
 		{"LLM_API_KEY", nonEmpty(&cfg.LLMAPIKey)},
 		{"LLM_MODEL", nonEmpty(&cfg.LLMModel)},
+		{"SANDBOX", oneOf(&cfg.Sandbox, "off", "docker")},
+		{"SANDBOX_IMAGE", nonEmpty(&cfg.SandboxImage)},
+		{"SANDBOX_TIMEOUT", positiveDuration(&cfg.SandboxTimeout)},
 		{"GITHUB_APP_ID", positiveInt64(&cfg.AppID)},
 		{"GITHUB_PRIVATE_KEY_PATH", nonEmpty(&cfg.PrivateKeyPath)},
 		{"GITHUB_API_URL", nonEmpty(&cfg.GitHubAPIURL)},

@@ -5,6 +5,7 @@ import (
 	"crypto/rsa"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -36,6 +37,8 @@ type App struct {
 	mu      sync.Mutex
 	clients map[int64]*gogh.Client // one per installation, each with its own rate limit
 	files   map[fileKey]string     // file contents by repo, commit and path
+
+	download *http.Client // fetches code archives from GitHub's signed download links
 }
 
 // fileKey names one file at one commit. A commit's files never change,
@@ -71,6 +74,8 @@ func New(cfg Config) (*App, error) {
 		breaker: newBreaker(5, 30*time.Second),
 		clients: map[int64]*gogh.Client{},
 		files:   map[fileKey]string{},
+
+		download: &http.Client{Timeout: 2 * time.Minute},
 	}, nil
 }
 
@@ -206,6 +211,43 @@ func (a *App) GetFileContent(ctx context.Context, pr PR, path, ref string) (stri
 	a.files[key] = text
 	a.mu.Unlock()
 	return text, nil
+}
+
+// ErrTooLarge means a download was bigger than allowed.
+var ErrTooLarge = errors.New("download too large")
+
+// DownloadCode returns the repository's files at a commit, as a gzipped
+// tar archive, read fully into memory up to maxBytes.
+func (a *App) DownloadCode(ctx context.Context, pr PR, ref string, maxBytes int64) ([]byte, error) {
+	c, err := a.client(pr.InstallationID)
+	if err != nil {
+		return nil, err
+	}
+	// GitHub answers with a short-lived download link rather than the archive itself.
+	link, _, err := c.Repositories.GetArchiveLink(ctx, pr.Owner, pr.Repo, gogh.Tarball, &gogh.RepositoryContentGetOptions{Ref: ref}, 1)
+	if err != nil {
+		return nil, wrap("get download link", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, link.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := a.download.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("download code: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("download code: %s", resp.Status)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("download code: %w", err)
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("download code: %w (over %d bytes)", ErrTooLarge, maxBytes)
+	}
+	return data, nil
 }
 
 // Comment is one review comment on a line of the new version of a file.
