@@ -7,3 +7,9 @@ func TestHello(t *testing.T) {
 		t.Fatalf("Hello(Ana) = %q", got)
 	}
 }
+
+func TestShout(t *testing.T) {
+	if Shout("x") == "" {
+		t.Fatal("empty")
+	}
+}
