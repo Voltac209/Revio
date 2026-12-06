@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/Voltac209/Revio/internal/config"
+	"github.com/Voltac209/Revio/internal/queue"
 	"github.com/Voltac209/Revio/internal/server"
 	"github.com/Voltac209/Revio/internal/store"
 	"github.com/Voltac209/Revio/internal/worker"
@@ -59,6 +60,12 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	}
 	defer db.Close()
 
+	// With RabbitMQ, every job that becomes ready also gets an outbox row,
+	// which the worker's relay sends on. Both api and worker need this.
+	if cfg.Queue == "rabbitmq" {
+		db.EnableOutbox()
+	}
+
 	switch mode {
 	case "migrate":
 		if err := db.Migrate(ctx); err != nil {
@@ -79,9 +86,30 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 // up to ShutdownTimeout to finish; any still running after that are picked
 // up again by another worker once their claim runs out.
 func work(ctx context.Context, cfg config.Config, db *store.Store, log *slog.Logger) error {
+	// The RabbitMQ connection outlives ctx, so running jobs can still
+	// acknowledge their messages while we shut down.
+	sourceCtx, stopSource := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopSource()
+
+	var source worker.Source
+	if cfg.Queue == "rabbitmq" {
+		rs := &worker.RabbitSource{
+			URL:      cfg.RabbitURL,
+			Names:    queue.DefaultNames,
+			Store:    db,
+			Prefetch: cfg.Workers,
+			Log:      log,
+		}
+		go rs.Run(sourceCtx)
+		source = rs
+	} else {
+		source = &worker.PollSource{Store: db, Log: log}
+	}
+	log.Info("worker starting", "queue", cfg.Queue)
+
 	// A stand-in review for now; the real one replaces it later.
 	handler := worker.FakeHandler(cfg.FakeFailRate, cfg.FakeJobDuration, log)
-	pool := worker.New(db, handler, worker.Config{
+	pool := worker.New(db, source, handler, worker.Config{
 		Workers:     cfg.Workers,
 		MaxAttempts: cfg.MaxAttempts,
 		Lease:       cfg.JobLease,

@@ -59,7 +59,7 @@ func (s *Store) SaveEvent(ctx context.Context, e Event, job *NewJob) (saved bool
 	}
 
 	if job != nil {
-		if err := queueJob(ctx, tx, eventID, job); err != nil {
+		if err := s.queueJob(ctx, tx, eventID, job); err != nil {
 			return false, err
 		}
 	}
@@ -74,7 +74,7 @@ func (s *Store) SaveEvent(ctx context.Context, e Event, job *NewJob) (saved bool
 // unfinished jobs for older commits of the same PR are marked SUPERSEDED:
 // reviewing old code is wasted work. A worker running one of them notices
 // when it next renews its claim, and stops.
-func queueJob(ctx context.Context, tx pgx.Tx, eventID int64, job *NewJob) error {
+func (s *Store) queueJob(ctx context.Context, tx pgx.Tx, eventID int64, job *NewJob) error {
 	var jobID int64
 	err := tx.QueryRow(ctx, `
 		INSERT INTO review_jobs (event_id, installation_id, repo_id, repo_full_name, pr_number, head_sha)
@@ -98,6 +98,12 @@ func queueJob(ctx context.Context, tx pgx.Tx, eventID int64, job *NewJob) error 
 		job.RepoID, job.PRNumber, jobID)
 	if err != nil {
 		return fmt.Errorf("supersede old jobs: %w", err)
+	}
+
+	if s.outbox {
+		if _, err := tx.Exec(ctx, `INSERT INTO outbox (job_id) VALUES ($1)`, jobID); err != nil {
+			return fmt.Errorf("insert outbox row: %w", err)
+		}
 	}
 	return nil
 }
