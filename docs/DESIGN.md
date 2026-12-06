@@ -82,9 +82,9 @@ flowchart LR
 | Sandbox | Run untrusted code | Security boundary |
 | GitHub client | Talk to GitHub politely | Rate limits, auth, retries in one place |
 
-**Why the queue starts as a Postgres table (ADR-0001):** the webhook handler writes the event *and* the job in a single transaction — either both exist or neither does. With a separate queue (Kafka, etc.) those would be two writes to two systems, and a crash between them loses or duplicates work (the "dual-write problem"). In Week 3 we move job *delivery* to RabbitMQ on purpose, meet the dual-write problem, and solve it with the outbox pattern. Postgres stays the source of truth for job *state*.
+**Why the queue starts as a Postgres table:** the webhook handler writes the event *and* the job in a single transaction — either both exist or neither does. With a separate queue (Kafka, etc.) those would be two writes to two systems, and a crash between them loses or duplicates work (the "dual-write problem"). In Week 3 we move job *delivery* to RabbitMQ on purpose, meet the dual-write problem, and solve it with the outbox pattern. Postgres stays the source of truth for job *state*.
 
-**Deployment shape (ADR-0003, decide in Week 0):** one Go binary run in `api` and `worker` modes, or two binaries.
+**Deployment shape:** one Go binary run in `api`, `worker` and `migrate` modes.
 
 ## 5. Request lifecycle
 
@@ -123,7 +123,7 @@ Migration `00002_webhook_events_and_review_jobs.sql`.
 | `delivery_id` | text | **unique**: GitHub's `X-GitHub-Delivery`; makes saving a redelivery a no-op |
 | `event_type` | text | `X-GitHub-Event`, e.g. `pull_request` |
 | `action` | text | e.g. `opened`; `''` if none |
-| `payload` | jsonb | full body (ADR-0004) |
+| `payload` | jsonb | full body |
 | `received_at` | timestamptz | |
 
 **`review_jobs`**: one review to do, for one commit of one PR.
@@ -133,7 +133,7 @@ Migration `00002_webhook_events_and_review_jobs.sql`.
 | `id` | bigint identity | primary key |
 | `event_id` | bigint | the event that created it |
 | `installation_id`, `repo_id`, `repo_full_name`, `pr_number`, `head_sha` | | what to review |
-| `state` | text | `QUEUED`, `RUNNING`, `SUCCEEDED`, `DEAD` or `SUPERSEDED` (ADR-0005) |
+| `state` | text | `QUEUED`, `RUNNING`, `SUCCEEDED`, `DEAD` or `SUPERSEDED` |
 | `attempts` | int | how many times a worker has claimed it |
 | `run_after` | timestamptz | not started before this; pushed back after a failure |
 | `locked_by`, `locked_until` | text, timestamptz | which worker holds it, and until when |
@@ -146,15 +146,15 @@ The event and its job are inserted in **one transaction**, both with `ON CONFLIC
 
 Migration `00003_job_queue.sql` adds the worker columns and three partial indexes: ready jobs (`run_after, id` where `QUEUED`), running jobs by `locked_until` (for the reaper), and open jobs by (`repo_id`, `pr_number`) (for superseding).
 
-**`outbox`** (migration `00004`): one row per message to send to RabbitMQ: `job_id`, `publish_after` (later for retries), `sent_at` (empty until RabbitMQ confirms). Written in the same transaction as the job change it announces (ADR-0007).
+**`outbox`** (migration `00004`): one row per message to send to RabbitMQ: `job_id`, `publish_after` (later for retries), `sent_at` (empty until RabbitMQ confirms). Written in the same transaction as the job change it announces.
 
-**Job delivery (ADR-0006):** with `QUEUE=rabbitmq` (default), the worker's relay sends outbox rows to the durable `revio.review_jobs` queue, and workers receive job IDs from it, claim the job by ID, and ack after saving the result. Unreadable messages go to `revio.review_jobs.dead`. With `QUEUE=postgres`, workers poll `review_jobs` instead and no outbox rows are written.
+**Job delivery:** with `QUEUE=rabbitmq` (default), the worker's relay sends outbox rows to the durable `revio.review_jobs` queue, and workers receive job IDs from it, claim the job by ID, and ack after saving the result. Unreadable messages go to `revio.review_jobs.dead`. With `QUEUE=postgres`, workers poll `review_jobs` instead and no outbox rows are written.
 
-**GitHub client** (`internal/githubapp`, ADR-0008): signs in as the app (JWT → installation token, cached and renewed early), and sends every request through a shared circuit breaker, a per-installation rate limiter and the auth layer. `internal/diff` reads each file's patch to find lines GitHub accepts comments on. `internal/review` (with `REVIEWER=github`) checks the PR is open and still at the job's commit, skips it if Revio's hidden marker for that commit is already in a review, then posts a review.
+**GitHub client** (`internal/githubapp`): signs in as the app (JWT → installation token, cached and renewed early), and sends every request through a shared circuit breaker, a per-installation rate limiter and the auth layer. `internal/diff` reads each file's patch to find lines GitHub accepts comments on. `internal/review` (with `REVIEWER=github`) checks the PR is open and still at the job's commit, skips it if Revio's hidden marker for that commit is already in a review, then posts a review.
 
-**AI review** (`REVIEWER=ai`, `internal/review/ai.go`, `internal/llm`, ADR-0009): the reviewer sends the PR's diff (with new-file line numbers, inside an untrusted `<pull_request>` block) to a model over the OpenAI-style chat API, Groq's free tier by default. The model may call `read_file` (file at the PR's head commit, cached by commit) and must finish with `submit_review` (summary + comments as JSON). Hard limits: 4 calls, 24K tokens, ~16K characters of diff. Comments are checked against the diff, de-duplicated, ranked by severity and capped at 10 before posting.
+**AI review** (`REVIEWER=ai`, `internal/review/ai.go`, `internal/llm`): the reviewer sends the PR's diff (with new-file line numbers, inside an untrusted `<pull_request>` block) to a model over the OpenAI-style chat API, Groq's free tier by default. The model may call `read_file` (file at the PR's head commit, cached by commit) and must finish with `submit_review` (summary + comments as JSON). Hard limits: 4 calls, 24K tokens, ~16K characters of diff. Comments are checked against the diff, de-duplicated, ranked by severity and capped at 10 before posting.
 
-**Sandbox checks** (`SANDBOX=docker`, `internal/sandbox`, ADR-0010): before the AI review, the worker downloads the PR's code at its head commit (GitHub tarball), unpacks it safely, downloads Go modules with network, then runs `gofmt -l`, `go vet` and `go test` in a container with no network, read-only files, a non-root user and memory/CPU/process/time/output limits. Results go into the model's prompt (marked untrusted) and a "Checks" section of the review. Sandbox problems never block the review.
+**Sandbox checks** (`SANDBOX=docker`, `internal/sandbox`): before the AI review, the worker downloads the PR's code at its head commit (GitHub tarball), unpacks it safely, downloads Go modules with network, then runs `gofmt -l`, `go vet` and `go test` in a container with no network, read-only files, a non-root user and memory/CPU/process/time/output limits. Results go into the model's prompt (marked untrusted) and a "Checks" section of the review. Sandbox problems never block the review.
 
 **Worker** (`revio worker`, `internal/worker`): N goroutines each claim one job with `FOR UPDATE SKIP LOCKED`, run it while renewing the claim every lease/3, then mark it `SUCCEEDED`, re-queue it with a random exponential delay, or mark it `DEAD`. A reaper re-queues jobs whose claim ran out. On shutdown, workers stop claiming and let running jobs finish. The review itself is a stand-in (`FakeHandler`) until the real one exists.
 
@@ -174,6 +174,3 @@ For each table: natural unique key, most frequent query (→ index), mutable vs 
 - Prompt injection from PR contents → Week 6.
 - Cost runaway from an agent loop → hard budgets, Week 5.
 
-## 8. Decision log
-
-See `docs/adr/`.

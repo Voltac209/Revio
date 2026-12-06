@@ -49,7 +49,6 @@ A GitHub App that, when a pull request is opened or updated:
 - **Explain before coding.** Concept and why it's needed → 2–3 design options with trade-offs → I pick → then implement.
 - **I write the core logic.** For key parts (idempotency, worker pool, retry/backoff, agent loop, context chunking) I get the interface, tests and hints, write the implementation, then get a strict code review.
 - **Small steps.** One component at a time; every step ends in something runnable and testable.
-- **Record decisions.** An ADR in `docs/adr/` for every significant choice (template: [0000-template.md](adr/0000-template.md)).
 - **Failure thinking.** For every component: "what happens if this fails / runs twice / is slow?" — answered before moving on.
 - **No unexplained dependencies or abstractions.** Every library gets a one-line justification.
 
@@ -62,7 +61,6 @@ Each week also has an **LLD tie-in**. Go has no classes or inheritance — patte
 
 ## 4. Tech stack & why
 
-Full reasoning: [ADR-0001](adr/0001-language-and-stack.md).
 
 **Guiding principle:** pick the simplest tool that still teaches the concept. Less "magic" = more understanding per hour = easier to defend.
 
@@ -80,7 +78,7 @@ Full reasoning: [ADR-0001](adr/0001-language-and-stack.md).
 | Tests | **`testing` + `httptest`** + test Postgres DB | Stdlib first | JUnit + Testcontainers |
 | Load test | **k6** | Simple JS scripts | — |
 | Local env | **Docker Compose** | One command for all dependencies | — |
-| LLM | **TBD in Week 5** (ADR-0009) | Decide on quality vs cost vs latency vs tool-calling support | — |
+| LLM | **Groq free tier** (`openai/gpt-oss-120b`) | Decide on quality vs cost vs latency vs tool-calling support | — |
 
 ## 5. The queue decision (Postgres → RabbitMQ, not Kafka)
 
@@ -161,7 +159,7 @@ Takeaway: Kafka stays off the resume unless all 8 can be answered without notes.
 
 **Pace:** 10 weeks (Week 0–9) + an optional stretch week.
 
-**Weekly rhythm:** concept → options → ADR → build (`[you]`/`[pair]`/`[setup]`) → failure review → runnable deliverable.
+**Weekly rhythm:** concept → options → decision → build (`[you]`/`[pair]`/`[setup]`) → failure review → runnable deliverable.
 
 ### Week 0 — Foundations: Go, Postgres, Docker Compose
 
@@ -175,8 +173,6 @@ Concepts: Go packages & modules, structs/methods/interfaces, errors as values, `
 - [ ] `[setup]` `compose.yaml` with Postgres (volume, health check, test database)
 - [ ] `[you]` First goose migration with one table; `GET /ping` reads from it via a `pgx` pool
 - [ ] `[pair]` First tests: handler test with `httptest`; DB test against a test database
-- [ ] ADR-0002: Data access — plain `pgx` + hand-written SQL vs `sqlc` (generated from SQL) vs an ORM (GORM)
-- [ ] ADR-0003: Deployment shape — one binary with `api`/`worker` modes vs two binaries
 
 **Deliverable:** `docker compose up -d && go run ./cmd/revio` → `/healthz` returns 200; `go test ./...` passes.
 **LLD tie-in:** Dependency Inversion — pass interfaces into constructors (`NewServer(store Store)`) instead of creating dependencies inside.
@@ -197,7 +193,6 @@ Concepts: sync vs async processing, why webhooks must respond fast, at-least-onc
 - [x] `[you]` Idempotent ingest: store raw event keyed by `X-GitHub-Delivery`, enforced by a DB unique constraint (not check-then-insert)
 - [x] `[pair]` `POST /webhooks/github` handler: verify → store event **and** create job in one transaction → 2xx; ignore irrelevant actions
 - [x] `[pair]` Table-driven tests: valid/invalid/missing signature, duplicate delivery, irrelevant event
-- [x] ADR-0004: Raw event storage (full payload as JSONB vs extracted fields only)
 - [ ] Failure review: secret leaked? DB down when webhook arrives? Same delivery twice at the same instant? GitHub never delivers an event?
 
 **Deliverable:** open a PR on a test repo → rows appear in `webhook_events` and `review_jobs`; redeliver from GitHub UI → still one of each.
@@ -219,7 +214,6 @@ Concepts: transactions and isolation, row locks, `FOR UPDATE SKIP LOCKED`, lost 
 - [x] `[you]` Reaper: re-queue jobs whose lease expired (worker died)
 - [x] `[pair]` Supersede: a new commit on a PR cancels the in-flight review for the old head SHA
 - [x] `[pair]` Fake job handler with a configurable failure rate
-- [x] ADR-0005: Job state machine & retry policy
 - [ ] Failure review: worker dies mid-job? Job runs twice? Two workers claim the same job? All retries fire at the same moment?
 
 **Deliverable:** webhook → job → fake handler; flaky handler shows growing retry delays then DEAD; `kill -9` the worker, restart, job recovers.
@@ -240,8 +234,6 @@ Concepts: queue vs log (RabbitMQ vs Kafka), exchanges/queues/bindings, acks/nack
 - [x] `[you]` Retries: retry queue with per-message TTL dead-lettering back to the main queue; after max attempts → dead-letter queue; job state updated in Postgres
 - [x] `[you]` Idempotent consumer: on every delivery, check job state in Postgres before working (redelivered message for a SUCCEEDED/SUPERSEDED job → ack and skip)
 - [x] `[pair]` Poison message: malformed payload goes to the DLQ instead of looping
-- [x] ADR-0006: Postgres queue vs RabbitMQ — an honest comparison using what you measured in Weeks 2–3
-- [x] ADR-0007: Outbox pattern & end-to-end delivery guarantees
 - [x] Failure review: RabbitMQ down while webhooks arrive? Relay publishes then crashes before marking sent? Postgres says SUCCEEDED but the message is redelivered? Worker holds a message for 2 minutes then dies?
 
 **Deliverable:** same end-to-end flow via RabbitMQ; stop RabbitMQ, send webhooks, start it again → every job is still processed exactly once *in effect*.
@@ -261,7 +253,6 @@ Concepts: pagination, GitHub rate limits, token bucket, caching and invalidation
 - [x] `[pair]` Map diff hunks → valid comment lines (the fiddly part of review comments)
 - [x] `[you]` Simple circuit breaker (write it yourself — ~60 lines; teaches more than a library)
 - [x] `[pair]` Tests against a fake GitHub (`httptest.Server`)
-- [x] ADR-0008: Rate limiting & caching strategy (file contents keyed by blob SHA → never stale)
 - [x] Failure review: token expires mid-review? GitHub 502s for 5 minutes? Comment on a line that no longer exists?
 
 **Deliverable:** job handler posts a real (hard-coded) review comment on a specific line of your test PR.
@@ -275,7 +266,6 @@ Concepts: pagination, GitHub rate limits, token bucket, caching and invalidation
 
 Concepts: tool calling, agent loops, non-determinism, context windows and token budgets, structured output + validation, why agent loops need hard stops.
 
-- [x] ADR-0009: LLM provider & model (quality vs latency; tool-calling support; official Go SDK available?). **Must be free to use** (free API tier or run locally); open source not required
 - [ ] `[pair]` One raw API call with one tool, by hand, to see the request/response shape
 - [ ] `[pair]` `Tool` interface + registry; tools: `get_diff`, `read_file`, `search_code`, `list_files`
 - [x] `[you]` Agent loop: max steps, token budget, timeout via `context.WithTimeout`, cancellation on supersede
@@ -299,7 +289,6 @@ Concepts: containers vs VMs, namespaces & cgroups, network isolation, resource l
 - [x] `[you]` `SandboxRunner`: checkout at SHA → `docker run` via `os/exec` with limits → capture capped output → always clean up
 - [ ] `[pair]` Expose as `run_lint` / `run_tests` tools
 - [x] `[pair]` Prompt-injection test: PR containing "ignore previous instructions…" — design defenses
-- [x] ADR-0010: Sandbox isolation (Docker flags vs gVisor vs Firecracker — know the trade-offs)
 - [x] Failure review: fork bomb? Infinite loop? Test tries to reach the internet? 10 GB of output? Worker crashes leaving containers behind?
 
 **Deliverable:** bot runs the repo's linter and cites a real lint failure in its review.
@@ -319,7 +308,6 @@ Concepts: SLIs/SLOs, p50/p95/p99, RED metrics, structured logs with correlation 
 - [ ] `[you]` LLM fallback: circuit breaker → cheaper model or "review delayed" status on the PR
 - [ ] `[you]` Cache review results for unchanged files (blob SHA + prompt version)
 - [ ] `[pair]` Grafana dashboard + 2 alerts
-- [ ] ADR-0011: SLOs for the bot
 
 **Deliverable:** dashboard with real p95 latency and cost per PR; screenshot for the README.
 **LLD tie-in:** Decorator (instrumented handler), Null Object / fallback.
@@ -346,7 +334,7 @@ Concepts: testing non-deterministic systems, precision of comments, regression e
 
 - [ ] `[pair]` Multi-stage Dockerfile (tiny Go image); deploy to a small VM; secrets; HTTPS for the webhook
 - [ ] `[setup]` Install the app on your repos and friends' repos
-- [ ] `[you]` README: architecture diagram, ADR index, real metrics (PRs reviewed, p95, cost/PR), demo GIF
+- [ ] `[you]` README: architecture diagram, real metrics (PRs reviewed, p95, cost/PR), demo GIF
 - [ ] `[you]` Interview story: 2-minute and 10-minute versions
 
 **Deliverable:** live app + README you'd put on your resume.
@@ -359,11 +347,10 @@ Only if time allows. Mostly design, some code:
 - [ ] Design doc: "We now have 1,000 orgs." What breaks first? (Shared rate limits across worker hosts, queue throughput.)
 - [ ] Add Redis for shared token cache + rate limits across 2 worker processes
 - [ ] On paper: when would RabbitMQ stop being enough and Kafka become right? (multiple consumers of the same events, replay, partitioning by PR)
-- [ ] ADR: when would you actually do this migration?
 
 ### Buffer
 
-If a week overruns, cut in this order: Week 6 sandbox (keep lint only), Week 7 LLM fallback, Week 8 chaos. Week 3 (RabbitMQ) can also be skipped — the Postgres queue from Week 2 is a complete, working system on its own. Never cut ADRs, tests or failure reviews — those are the point.
+If a week overruns, cut in this order: Week 6 sandbox (keep lint only), Week 7 LLM fallback, Week 8 chaos. Week 3 (RabbitMQ) can also be skipped — the Postgres queue from Week 2 is a complete, working system on its own. Never cut tests or failure reviews — those are the point.
 
 ---
 
@@ -373,18 +360,16 @@ If a week overruns, cut in this order: Week 6 sandbox (keep lint only), Week 7 L
 
 Done:
 - [x] Project brief and working agreement
-- [x] Stack chosen: Go + Postgres + RabbitMQ (ADR-0001)
-- [x] `docs/PLAN.md` (this file), `docs/DESIGN.md` draft, ADR template
+- [x] Stack chosen: Go + Postgres + RabbitMQ
+- [x] `docs/PLAN.md` (this file), `docs/DESIGN.md` draft
 
-Week 0 — done (2026-12-05), except ADRs:
+Week 0 — done (2026-12-05):
 - [x] Go module, layout (`cmd/revio`, `internal/{config,server,store}`), `/healthz`, env config, graceful shutdown
 - [x] `compose.yaml` Postgres 17 on host port **5433** (5432 is taken by another local Postgres) + `revio_test` DB
 - [x] goose migration, `GET /ping` via pgx pool, `revio migrate` mode
 - [x] Tests: config, handlers (`httptest` + fake store), store (real test DB; skips without `TEST_DATABASE_URL`)
 - [x] Deps pinned for Go 1.25: goose v3.27.0 (newer needs Go 1.26), pgx v5.13.0
 - [x] Pushed to GitHub (`main`)
-- [ ] ADR-0002 data access (implemented as plain pgx — needs writing up)
-- [ ] ADR-0003 deployment shape (implemented as one binary with modes — needs writing up)
 
 Week 1 — in progress (core logic written by Claude at the user's request):
 - [x] `VerifySignature` (HMAC-SHA256 over raw body, constant-time compare)
@@ -392,7 +377,6 @@ Week 1 — in progress (core logic written by Claude at the user's request):
 - [x] `POST /webhooks/github`: verify → save event + job in one transaction → 202 / 200 duplicate / 400 / 401 / 413 / 500
 - [x] Migration `00002`: `webhook_events` (unique `delivery_id`), `review_jobs` (unique repo + PR + head SHA)
 - [x] Tests incl. concurrent duplicate deliveries; local end-to-end check with signed curl requests
-- [x] ADR-0004: full payload as JSONB; DESIGN.md §6 for the two tables
 - [x] Register the GitHub App + smee.io forwarding (installed on `Voltac209/Revio`)
 - [x] Real PR → `opened` creates a QUEUED job with the PR's head SHA; same delivery again → `200 duplicate`, still one of each; new commit (`synchronize`) → second job (2026-12-05)
 - [ ] GitHub App auth flow (App JWT → installation token) — moved to the GitHub client step
@@ -400,14 +384,13 @@ Week 1 — in progress (core logic written by Claude at the user's request):
 
 Week 2 — done (2026-12-06), core logic written by Claude at the user's request:
 - [x] Migration `00003`: attempts, `run_after`, `locked_by`, `locked_until`, `last_error`, timestamps; all states; partial indexes
-- [x] States `QUEUED → RUNNING → SUCCEEDED | QUEUED (retry) | DEAD`, plus `SUPERSEDED`; enforced with guarded SQL updates (no separate `FAILED`, no Go table — see ADR-0005)
+- [x] States `QUEUED → RUNNING → SUCCEEDED | QUEUED (retry) | DEAD`, plus `SUPERSEDED`; enforced with guarded SQL updates (no separate `FAILED`, no Go table)
 - [x] Claim with `FOR UPDATE SKIP LOCKED` + lease; lease renewal every lease/3
 - [x] Worker pool (`revio worker`): N goroutines, finishes running jobs on shutdown, panics become failures
 - [x] `ExpBackoff`: exponential with full jitter (5s base, 10m cap); max attempts → DEAD
 - [x] Reaper: re-queue (or DEAD) jobs whose claim ran out
 - [x] Supersede: new commit marks older open jobs `SUPERSEDED`; running worker stops on next renewal
 - [x] Fake handler with `FAKE_FAIL_RATE` / `FAKE_JOB_DURATION`
-- [x] ADR-0005
 - [x] Tests: concurrent claims (each job once), retry/kill/complete ownership, reaper, supersede; worker pool with fake store
 - [x] End-to-end: always-failing handler → retries with growing random delays → DEAD after 3; `kill -9` mid-job → reaper recovers it, succeeds on attempt 2; new commit stops the old review within 2s
 
@@ -415,11 +398,10 @@ Week 3 — done (2026-12-06), core logic written by Claude at the user's request
 - [x] RabbitMQ 4 (with dashboard) in Docker Compose; `amqp091-go` v1.17.0 (the official Go AMQP client; needs Go 1.20+)
 - [x] Outbox table (migration `00004`), written in the same transaction as new jobs, retries and reaper rescues; relay with publisher confirms and `SKIP LOCKED`
 - [x] Consumer: manual acks after the result is saved, prefetch = number of workers, claim by job ID, skip jobs that aren't QUEUED
-- [x] Retries via outbox `publish_after` instead of a TTL retry queue (ADR-0006 explains why)
+- [x] Retries via outbox `publish_after` instead of a TTL retry queue
 - [x] Dead-letter queue for unreadable messages
 - [x] Reconnects to RabbitMQ with growing waits; startup backfill for QUEUED jobs without a message
 - [x] `QUEUE=postgres` keeps the polling mode as a fallback
-- [x] ADR-0006 and ADR-0007 (with the failure review)
 - [x] Tests: outbox writes, relay locking, claim by ID, backfill; real RabbitMQ publish/consume and dead-lettering; message handling with a fake acknowledger
 - [x] End-to-end: RabbitMQ stopped while 3 webhooks arrive → all accepted, all run after restart; duplicate skipped; unreadable → dead-letter queue; `kill -9` → recovered on attempt 2; always failing → DEAD after 3
 - [ ] Dual-write bug demo (skipped: no study activities)
@@ -433,12 +415,10 @@ Week 4 — built (2026-12-06), core logic written by Claude at the user's reques
 - [x] `internal/review`: test review with one comment on an added line; skips closed/outdated PRs; hidden marker prevents duplicate reviews; 404/422 → DEAD at once (`worker.Permanent`)
 - [x] `REVIEWER=fake|github`, `GITHUB_APP_ID`, `GITHUB_PRIVATE_KEY_PATH`, `GITHUB_API_URL`
 - [x] Tests against a fake GitHub (`httptest`), incl. paging, token reuse/renewal, 401, breaker
-- [x] ADR-0008 (with the failure review)
 - [x] File contents + cache by commit SHA (built with the AI review)
 - [x] Real test PR #3: review + line comment posted by `revio-dev-voltac[bot]` on the right commit; rerunning the job posted nothing (2026-12-06)
 
 Week 5 — built (2026-12-06), core logic written by Claude at the user's request:
-- [x] ADR-0009: Groq free tier (`openai/gpt-oss-120b`) through the OpenAI-style chat API; any compatible provider by settings
 - [x] `internal/llm`: chat client (standard library), waits on short `Retry-After`, bad key/model → permanent error
 - [x] Tools: `read_file` (cached by commit) and `submit_review` (structured output); system prompt marks PR content as untrusted
 - [x] Loop limits: 4 calls, 24K tokens, last call only offers `submit_review`; plain-text answers get one nudge; bad JSON goes back to the model
@@ -451,13 +431,12 @@ Week 5 — built (2026-12-06), core logic written by Claude at the user's reques
 - [x] Real PR #4 with 4 planted bugs (off-by-one, SQL injection, ignored errors, divide by zero): all 4 found, 6 comments on the right lines, ~1.8K tokens, ~7s (2026-12-06)
 
 Week 6 — built (2026-12-06), core logic written by Claude at the user's request:
-- [x] ADR-0010: Docker with strict flags (vs gVisor, Firecracker)
 - [x] Code fetched as GitHub tarball at the exact commit; safe unpack (no escapes, no symlinks, size/file caps)
 - [x] Two steps: `go mod download` with network, then `gofmt`/`go vet`/`go test` with no network, read-only, non-root, memory/CPU/pids/time/output caps
 - [x] Results in the model prompt (untrusted) and a "Checks" section in the review; sandbox problems never block the review
 - [x] Leftover containers (labelled with expiry) and code folders swept at worker start and every 5 minutes
 - [x] Real-Docker tests: vet/test failures found; no network; read-only code; process limit; endless loop timed out; output flood contained
-- [x] Checks exposed as results given to the model up front rather than as `run_lint`/`run_tests` tools (fits the free tier's token budget; ADR-0010)
+- [x] Checks exposed as results given to the model up front rather than as `run_lint`/`run_tests` tools (fits the free tier's token budget)
 - [x] Real PR #5 (vet error, bad formatting, prompt-injection comment): review quoted the real `go vet` error, flagged gofmt, ignored the injection and called it out; the whole repo compiled and tested inside the sandbox; no containers or folders left behind (2026-12-06)
 
 Later:
@@ -469,7 +448,3 @@ Later:
 |---|---|
 | `docs/PLAN.md` | This file — overview, stack, decisions summary, weekly plan, status |
 | `docs/DESIGN.md` | Requirements, scale estimates, architecture & sequence diagrams, data model |
-| `docs/adr/0000-template.md` | ADR template |
-| `docs/adr/0001-language-and-stack.md` | Go + Postgres → RabbitMQ stack decision |
-| `docs/adr/0004-raw-webhook-storage.md` | Full webhook payload stored as JSONB |
-| `docs/adr/0002`–`0011` | Planned — one per week's decision (listed in each week's tasks) |
