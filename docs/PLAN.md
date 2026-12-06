@@ -211,15 +211,15 @@ Concepts: sync vs async processing, why webhooks must respond fast, at-least-onc
 
 Concepts: transactions and isolation, row locks, `FOR UPDATE SKIP LOCKED`, lost updates, leases/visibility timeouts, state machines, at-least-once processing, exponential backoff + jitter, thundering herd, goroutine lifecycles and cancellation.
 
-- [ ] `[pair]` `review_jobs` columns: state, attempts, `run_after`, `locked_until`, `locked_by`
-- [ ] `[you]` State machine: `QUEUED → RUNNING → SUCCEEDED | FAILED → (retry) QUEUED | DEAD`, plus `SUPERSEDED`. Enforce in Go (transition table) **and** in SQL (`UPDATE ... WHERE state = $expected`)
-- [ ] `[you]` Claim jobs: `SELECT ... FOR UPDATE SKIP LOCKED LIMIT n` + lease
-- [ ] `[you]` Worker pool: N goroutines, `context` cancellation, graceful shutdown with `sync.WaitGroup`
-- [ ] `[you]` `Backoff(attempt) time.Duration`: exponential with full jitter; max attempts → DEAD
-- [ ] `[you]` Reaper: re-queue jobs whose lease expired (worker died)
-- [ ] `[pair]` Supersede: a new commit on a PR cancels the in-flight review for the old head SHA
-- [ ] `[pair]` Fake job handler with a configurable failure rate
-- [ ] ADR-0005: Job state machine & retry policy
+- [x] `[pair]` `review_jobs` columns: state, attempts, `run_after`, `locked_until`, `locked_by`
+- [x] `[you]` State machine: `QUEUED → RUNNING → SUCCEEDED | FAILED → (retry) QUEUED | DEAD`, plus `SUPERSEDED`. Enforce in Go (transition table) **and** in SQL (`UPDATE ... WHERE state = $expected`)
+- [x] `[you]` Claim jobs: `SELECT ... FOR UPDATE SKIP LOCKED LIMIT n` + lease
+- [x] `[you]` Worker pool: N goroutines, `context` cancellation, graceful shutdown with `sync.WaitGroup`
+- [x] `[you]` `Backoff(attempt) time.Duration`: exponential with full jitter; max attempts → DEAD
+- [x] `[you]` Reaper: re-queue jobs whose lease expired (worker died)
+- [x] `[pair]` Supersede: a new commit on a PR cancels the in-flight review for the old head SHA
+- [x] `[pair]` Fake job handler with a configurable failure rate
+- [x] ADR-0005: Job state machine & retry policy
 - [ ] Failure review: worker dies mid-job? Job runs twice? Two workers claim the same job? All retries fire at the same moment?
 
 **Deliverable:** webhook → job → fake handler; flaky handler shows growing retry delays then DEAD; `kill -9` the worker, restart, job recovers.
@@ -369,7 +369,7 @@ If a week overruns, cut in this order: Week 6 sandbox (keep lint only), Week 7 L
 
 ## 8. Current status & next steps
 
-**Status (2026-12-05):** Week 0 skeleton built and tested; not yet pushed.
+**Status (2026-12-06):** webhook receiver and Postgres job queue + worker built, tested and pushed.
 
 Done:
 - [x] Project brief and working agreement
@@ -397,6 +397,19 @@ Week 1 — in progress (core logic written by Claude at the user's request):
 - [x] Real PR → `opened` creates a QUEUED job with the PR's head SHA; same delivery again → `200 duplicate`, still one of each; new commit (`synchronize`) → second job (2026-12-05)
 - [ ] GitHub App auth flow (App JWT → installation token) — moved to the GitHub client step
 - [ ] Failure review written up
+
+Week 2 — done (2026-12-06), core logic written by Claude at the user's request:
+- [x] Migration `00003`: attempts, `run_after`, `locked_by`, `locked_until`, `last_error`, timestamps; all states; partial indexes
+- [x] States `QUEUED → RUNNING → SUCCEEDED | QUEUED (retry) | DEAD`, plus `SUPERSEDED`; enforced with guarded SQL updates (no separate `FAILED`, no Go table — see ADR-0005)
+- [x] Claim with `FOR UPDATE SKIP LOCKED` + lease; lease renewal every lease/3
+- [x] Worker pool (`revio worker`): N goroutines, finishes running jobs on shutdown, panics become failures
+- [x] `ExpBackoff`: exponential with full jitter (5s base, 10m cap); max attempts → DEAD
+- [x] Reaper: re-queue (or DEAD) jobs whose claim ran out
+- [x] Supersede: new commit marks older open jobs `SUPERSEDED`; running worker stops on next renewal
+- [x] Fake handler with `FAKE_FAIL_RATE` / `FAKE_JOB_DURATION`
+- [x] ADR-0005
+- [x] Tests: concurrent claims (each job once), retry/kill/complete ownership, reaper, supersede; worker pool with fake store
+- [x] End-to-end: always-failing handler → retries with growing random delays → DEAD after 3; `kill -9` mid-job → reaper recovers it, succeeds on attempt 2; new commit stops the old review within 2s
 
 Later:
 - [ ] DESIGN.md §2.2 and §3

@@ -133,12 +133,20 @@ Migration `00002_webhook_events_and_review_jobs.sql`.
 | `id` | bigint identity | primary key |
 | `event_id` | bigint | the event that created it |
 | `installation_id`, `repo_id`, `repo_full_name`, `pr_number`, `head_sha` | | what to review |
-| `state` | text | only `QUEUED` so far; more states come with the worker |
-| `created_at` | timestamptz | |
+| `state` | text | `QUEUED`, `RUNNING`, `SUCCEEDED`, `DEAD` or `SUPERSEDED` (ADR-0005) |
+| `attempts` | int | how many times a worker has claimed it |
+| `run_after` | timestamptz | not started before this; pushed back after a failure |
+| `locked_by`, `locked_until` | text, timestamptz | which worker holds it, and until when |
+| `last_error` | text | why the last attempt failed |
+| `created_at`, `updated_at`, `finished_at` | timestamptz | |
 
 Unique on **(`repo_id`, `pr_number`, `head_sha`)**: the same commit never gets two jobs, even from different deliveries (e.g. `opened` then `reopened`).
 
-The event and its job are inserted in **one transaction**, both with `ON CONFLICT DO NOTHING`. Either both exist or neither does.
+The event and its job are inserted in **one transaction**, both with `ON CONFLICT DO NOTHING`. Either both exist or neither does. In the same transaction, unfinished jobs for older commits of the same PR become `SUPERSEDED`.
+
+Migration `00003_job_queue.sql` adds the worker columns and three partial indexes: ready jobs (`run_after, id` where `QUEUED`), running jobs by `locked_until` (for the reaper), and open jobs by (`repo_id`, `pr_number`) (for superseding).
+
+**Worker** (`revio worker`, `internal/worker`): N goroutines each claim one job with `FOR UPDATE SKIP LOCKED`, run it while renewing the claim every lease/3, then mark it `SUCCEEDED`, re-queue it with a random exponential delay, or mark it `DEAD`. A reaper re-queues jobs whose claim ran out. On shutdown, workers stop claiming and let running jobs finish. The review itself is a stand-in (`FakeHandler`) until the real one exists.
 
 ### Still to design
 - `installations`: a GitHub App install on an account

@@ -14,6 +14,13 @@ type Config struct {
 	DatabaseURL     string        // DATABASE_URL: where to find Postgres (required)
 	ShutdownTimeout time.Duration // SHUTDOWN_TIMEOUT: how long to wait for requests when stopping (default 10s)
 	WebhookSecret   string        // GITHUB_WEBHOOK_SECRET: shared secret GitHub signs webhooks with (required)
+
+	Workers     int           // WORKER_COUNT: jobs the worker runs at once (default 4)
+	MaxAttempts int           // JOB_MAX_ATTEMPTS: tries before a job is marked DEAD (default 5)
+	JobLease    time.Duration // JOB_LEASE: how long a worker's claim on a job lasts before renewal (default 30s)
+
+	FakeFailRate    float64       // FAKE_FAIL_RATE: chance (0–1) the stand-in review fails (default 0)
+	FakeJobDuration time.Duration // FAKE_JOB_DURATION: how long the stand-in review takes (default 2s)
 }
 
 // ErrPortOutOfRange means PORT is a number but not a valid port (1–65535).
@@ -25,6 +32,10 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	cfg := Config{
 		Port:            8080,
 		ShutdownTimeout: 10 * time.Second,
+		Workers:         4,
+		MaxAttempts:     5,
+		JobLease:        30 * time.Second,
+		FakeJobDuration: 2 * time.Second,
 	}
 
 	if v, ok := lookup("PORT"); ok {
@@ -47,18 +58,72 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	cfg.WebhookSecret = v
 
-	if v, ok := lookup("SHUTDOWN_TIMEOUT"); ok {
-		d, err := time.ParseDuration(v)
-		if err != nil {
-			return Config{}, fmt.Errorf("SHUTDOWN_TIMEOUT: %w", err)
+	// Optional settings: each is read only if set, and must be valid.
+	optional := []struct {
+		name  string
+		parse func(string) error
+	}{
+		{"SHUTDOWN_TIMEOUT", positiveDuration(&cfg.ShutdownTimeout)},
+		{"WORKER_COUNT", positiveInt(&cfg.Workers)},
+		{"JOB_MAX_ATTEMPTS", positiveInt(&cfg.MaxAttempts)},
+		{"JOB_LEASE", positiveDuration(&cfg.JobLease)},
+		{"FAKE_FAIL_RATE", fraction(&cfg.FakeFailRate)},
+		{"FAKE_JOB_DURATION", positiveDuration(&cfg.FakeJobDuration)},
+	}
+	for _, o := range optional {
+		if v, ok := lookup(o.name); ok {
+			if err := o.parse(v); err != nil {
+				return Config{}, fmt.Errorf("%s: %w", o.name, err)
+			}
 		}
-		if d <= 0 {
-			return Config{}, fmt.Errorf("SHUTDOWN_TIMEOUT: must be positive, got %s", d)
-		}
-		cfg.ShutdownTimeout = d
 	}
 
 	return cfg, nil
+}
+
+// positiveDuration reads text like "30s" into *dst; it must be above zero.
+func positiveDuration(dst *time.Duration) func(string) error {
+	return func(s string) error {
+		d, err := time.ParseDuration(s)
+		if err != nil {
+			return err
+		}
+		if d <= 0 {
+			return fmt.Errorf("must be positive, got %s", d)
+		}
+		*dst = d
+		return nil
+	}
+}
+
+// positiveInt reads a whole number above zero into *dst.
+func positiveInt(dst *int) func(string) error {
+	return func(s string) error {
+		n, err := strconv.Atoi(s)
+		if err != nil {
+			return fmt.Errorf("%q is not a number", s)
+		}
+		if n <= 0 {
+			return fmt.Errorf("must be positive, got %d", n)
+		}
+		*dst = n
+		return nil
+	}
+}
+
+// fraction reads a number from 0 to 1 into *dst.
+func fraction(dst *float64) func(string) error {
+	return func(s string) error {
+		f, err := strconv.ParseFloat(s, 64)
+		if err != nil {
+			return fmt.Errorf("%q is not a number", s)
+		}
+		if f < 0 || f > 1 {
+			return fmt.Errorf("must be between 0 and 1, got %v", f)
+		}
+		*dst = f
+		return nil
+	}
 }
 
 // parsePort turns text like "8080" into a port number, checking it's valid.

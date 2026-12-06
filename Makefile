@@ -2,7 +2,7 @@
 include .env
 export
 
-.PHONY: up down migrate run test psql smee
+.PHONY: up down migrate run worker test psql smee
 
 up:      ## start Postgres and wait until it's healthy
 	docker compose up -d --wait
@@ -15,6 +15,9 @@ migrate: ## apply migrations to the dev database
 
 run:     ## run the API server
 	go run ./cmd/revio api
+
+worker:  ## run the worker that processes review jobs
+	go run ./cmd/revio worker
 
 test:    ## run all tests, with the race detector
 	go test -race ./...
