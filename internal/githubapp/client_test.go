@@ -81,6 +81,13 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 		f.mu.Unlock()
 		fmt.Fprint(w, `{"id":1}`)
 	}))
+	mux.HandleFunc("GET /repos/o/r/contents/main.go", api(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("ref") != "abc123" {
+			t.Errorf("ref = %q, want abc123", r.URL.Query().Get("ref"))
+		}
+		// "package main\n" in base64, as GitHub sends it.
+		fmt.Fprint(w, `{"type":"file","encoding":"base64","content":"cGFja2FnZSBtYWluCg==","path":"main.go"}`)
+	}))
 	mux.HandleFunc("GET /repos/o/r/pulls/404", api(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
 	}))
@@ -253,5 +260,19 @@ func TestSplitRepo(t *testing.T) {
 		if _, _, err := SplitRepo(bad); err == nil {
 			t.Errorf("SplitRepo(%q): want error", bad)
 		}
+	}
+}
+
+func TestGetFileContentIsCached(t *testing.T) {
+	f := newFakeGitHub(t)
+	a := newTestApp(t, f)
+	for range 3 {
+		text, err := a.GetFileContent(context.Background(), testPR, "main.go", "abc123")
+		if err != nil || text != "package main\n" {
+			t.Fatalf("GetFileContent = %q, %v", text, err)
+		}
+	}
+	if n := f.apiCalls.Load(); n != 1 {
+		t.Errorf("API calls = %d for 3 reads of one file, want 1", n)
 	}
 }

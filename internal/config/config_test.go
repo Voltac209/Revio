@@ -28,6 +28,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.WebhookSecret != "s" {
 		t.Errorf("WebhookSecret = %q, want %q", cfg.WebhookSecret, "s")
 	}
+	if cfg.LLMBaseURL != "https://api.groq.com/openai/v1" || cfg.LLMModel != "openai/gpt-oss-120b" {
+		t.Errorf("llm defaults = %q, %q", cfg.LLMBaseURL, cfg.LLMModel)
+	}
 	if cfg.Reviewer != "fake" || cfg.GitHubAPIURL != "https://api.github.com/" {
 		t.Errorf("reviewer defaults = %q, %q", cfg.Reviewer, cfg.GitHubAPIURL)
 	}
@@ -85,6 +88,7 @@ func TestLoadErrors(t *testing.T) {
 		{name: "negative timeout", env: map[string]string{"DATABASE_URL": "x", "GITHUB_WEBHOOK_SECRET": "s", "SHUTDOWN_TIMEOUT": "-1s"}},
 		{name: "unknown queue", env: map[string]string{"DATABASE_URL": "x", "GITHUB_WEBHOOK_SECRET": "s", "QUEUE": "kafka"}},
 		{name: "empty rabbitmq url", env: map[string]string{"DATABASE_URL": "x", "GITHUB_WEBHOOK_SECRET": "s", "RABBITMQ_URL": ""}},
+		{name: "ai reviewer without llm key", env: map[string]string{"DATABASE_URL": "x", "GITHUB_WEBHOOK_SECRET": "s", "REVIEWER": "ai", "GITHUB_APP_ID": "1", "GITHUB_PRIVATE_KEY_PATH": "k.pem"}},
 		{name: "unknown reviewer", env: map[string]string{"DATABASE_URL": "x", "GITHUB_WEBHOOK_SECRET": "s", "REVIEWER": "human"}},
 		{name: "github reviewer without key", env: map[string]string{"DATABASE_URL": "x", "GITHUB_WEBHOOK_SECRET": "s", "REVIEWER": "github", "GITHUB_APP_ID": "1"}},
 		{name: "github reviewer without app id", env: map[string]string{"DATABASE_URL": "x", "GITHUB_WEBHOOK_SECRET": "s", "REVIEWER": "github", "GITHUB_PRIVATE_KEY_PATH": "k.pem"}},
@@ -104,5 +108,24 @@ func TestLoadErrors(t *testing.T) {
 				t.Errorf("error %v does not wrap ErrPortOutOfRange", err)
 			}
 		})
+	}
+}
+
+func TestLoadAIReviewer(t *testing.T) {
+	base := map[string]string{"DATABASE_URL": "x", "GITHUB_WEBHOOK_SECRET": "s", "REVIEWER": "ai",
+		"GITHUB_APP_ID": "1", "GITHUB_PRIVATE_KEY_PATH": "k.pem"}
+	withKey := map[string]string{"LLM_API_KEY": "gsk_test", "LLM_MODEL": "other-model"}
+	local := map[string]string{"LLM_BASE_URL": "http://localhost:11434/v1"}
+	for name, extra := range map[string]map[string]string{"with key": withKey, "local model, no key": local} {
+		e := map[string]string{}
+		for k, v := range base {
+			e[k] = v
+		}
+		for k, v := range extra {
+			e[k] = v
+		}
+		if _, err := Load(env(e)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }

@@ -20,6 +20,7 @@ import (
 
 	"github.com/Voltac209/Revio/internal/config"
 	"github.com/Voltac209/Revio/internal/githubapp"
+	"github.com/Voltac209/Revio/internal/llm"
 	"github.com/Voltac209/Revio/internal/queue"
 	"github.com/Voltac209/Revio/internal/review"
 	"github.com/Voltac209/Revio/internal/server"
@@ -179,7 +180,7 @@ func serve(ctx context.Context, cfg config.Config, h http.Handler, log *slog.Log
 }
 
 // reviewHandler picks what a worker does with each job: the stand-in
-// (REVIEWER=fake), or posting a review on GitHub (REVIEWER=github).
+// (REVIEWER=fake), a fixed test review (github), or an AI review (ai).
 func reviewHandler(cfg config.Config, log *slog.Logger) (worker.Handler, error) {
 	if cfg.Reviewer == "fake" {
 		return worker.FakeHandler(cfg.FakeFailRate, cfg.FakeJobDuration, log), nil
@@ -197,5 +198,9 @@ func reviewHandler(cfg config.Config, log *slog.Logger) (worker.Handler, error) 
 		return nil, err
 	}
 	r := &review.Reviewer{GitHub: gh, Log: log}
+	if cfg.Reviewer == "ai" {
+		r.LLM = &llm.Client{BaseURL: cfg.LLMBaseURL, APIKey: cfg.LLMAPIKey, Model: cfg.LLMModel}
+		r.ModelName = cfg.LLMModel
+	}
 	return r.Handle, nil
 }

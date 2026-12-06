@@ -152,6 +152,8 @@ Migration `00003_job_queue.sql` adds the worker columns and three partial indexe
 
 **GitHub client** (`internal/githubapp`, ADR-0008): signs in as the app (JWT → installation token, cached and renewed early), and sends every request through a shared circuit breaker, a per-installation rate limiter and the auth layer. `internal/diff` reads each file's patch to find lines GitHub accepts comments on. `internal/review` (with `REVIEWER=github`) checks the PR is open and still at the job's commit, skips it if Revio's hidden marker for that commit is already in a review, then posts a review.
 
+**AI review** (`REVIEWER=ai`, `internal/review/ai.go`, `internal/llm`, ADR-0009): the reviewer sends the PR's diff (with new-file line numbers, inside an untrusted `<pull_request>` block) to a model over the OpenAI-style chat API, Groq's free tier by default. The model may call `read_file` (file at the PR's head commit, cached by commit) and must finish with `submit_review` (summary + comments as JSON). Hard limits: 4 calls, 24K tokens, ~16K characters of diff. Comments are checked against the diff, de-duplicated, ranked by severity and capped at 10 before posting.
+
 **Worker** (`revio worker`, `internal/worker`): N goroutines each claim one job with `FOR UPDATE SKIP LOCKED`, run it while renewing the claim every lease/3, then mark it `SUCCEEDED`, re-queue it with a random exponential delay, or mark it `DEAD`. A reaper re-queues jobs whose claim ran out. On shutdown, workers stop claiming and let running jobs finish. The review itself is a stand-in (`FakeHandler`) until the real one exists.
 
 ### Still to design

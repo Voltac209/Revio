@@ -35,7 +35,15 @@ type App struct {
 
 	mu      sync.Mutex
 	clients map[int64]*gogh.Client // one per installation, each with its own rate limit
+	files   map[fileKey]string     // file contents by repo, commit and path
 }
+
+// fileKey names one file at one commit. A commit's files never change,
+// so a cached copy never goes out of date.
+type fileKey struct{ owner, repo, ref, path string }
+
+// maxCachedFiles caps the file cache; when full, it's emptied and starts again.
+const maxCachedFiles = 500
 
 // New creates an App. It doesn't contact GitHub until the first request.
 func New(cfg Config) (*App, error) {
@@ -62,6 +70,7 @@ func New(cfg Config) (*App, error) {
 		tokens:  newTokenCache(cfg.AppID, cfg.Key, cfg.BaseURL, cfg.HTTP),
 		breaker: newBreaker(5, 30*time.Second),
 		clients: map[int64]*gogh.Client{},
+		files:   map[fileKey]string{},
 	}, nil
 }
 
@@ -161,6 +170,42 @@ func (a *App) ListFiles(ctx context.Context, pr PR) ([]File, error) {
 		opts.Page = resp.NextPage
 	}
 	return files, nil
+}
+
+// GetFileContent returns a file's text at a given commit. Results are
+// cached, so asking for the same file twice costs one API call.
+func (a *App) GetFileContent(ctx context.Context, pr PR, path, ref string) (string, error) {
+	key := fileKey{pr.Owner, pr.Repo, ref, path}
+	a.mu.Lock()
+	text, ok := a.files[key]
+	a.mu.Unlock()
+	if ok {
+		return text, nil
+	}
+
+	c, err := a.client(pr.InstallationID)
+	if err != nil {
+		return "", err
+	}
+	file, _, _, err := c.Repositories.GetContents(ctx, pr.Owner, pr.Repo, path, &gogh.RepositoryContentGetOptions{Ref: ref})
+	if err != nil {
+		return "", wrap("get file", err)
+	}
+	if file == nil {
+		return "", fmt.Errorf("get file: %w: %s is a folder", ErrNotFound, path)
+	}
+	text, err = file.GetContent()
+	if err != nil {
+		return "", fmt.Errorf("get file: %w", err)
+	}
+
+	a.mu.Lock()
+	if len(a.files) >= maxCachedFiles {
+		a.files = map[fileKey]string{}
+	}
+	a.files[key] = text
+	a.mu.Unlock()
+	return text, nil
 }
 
 // Comment is one review comment on a line of the new version of a file.

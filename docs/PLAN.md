@@ -275,14 +275,14 @@ Concepts: pagination, GitHub rate limits, token bucket, caching and invalidation
 
 Concepts: tool calling, agent loops, non-determinism, context windows and token budgets, structured output + validation, why agent loops need hard stops.
 
-- [ ] ADR-0009: LLM provider & model (quality vs latency; tool-calling support; official Go SDK available?). **Must be free to use** (free API tier or run locally); open source not required
+- [x] ADR-0009: LLM provider & model (quality vs latency; tool-calling support; official Go SDK available?). **Must be free to use** (free API tier or run locally); open source not required
 - [ ] `[pair]` One raw API call with one tool, by hand, to see the request/response shape
 - [ ] `[pair]` `Tool` interface + registry; tools: `get_diff`, `read_file`, `search_code`, `list_files`
-- [ ] `[you]` Agent loop: max steps, token budget, timeout via `context.WithTimeout`, cancellation on supersede
-- [ ] `[you]` Output validation: JSON schema for comments; on invalid output, re-prompt with the error (bounded retries)
-- [ ] `[you]` Context management: chunk big diffs, rank files by relevance, summarize when over budget
+- [x] `[you]` Agent loop: max steps, token budget, timeout via `context.WithTimeout`, cancellation on supersede
+- [x] `[you]` Output validation: JSON schema for comments; on invalid output, re-prompt with the error (bounded retries)
+- [x] `[you]` Context management: chunk big diffs, rank files by relevance, summarize when over budget
 - [ ] `[pair]` Persist each run: steps, tokens, cost, final comments
-- [ ] Failure review: model loops calling `read_file` forever? Comments on a line not in the diff? Hallucinated file? 3,000-file PR?
+- [x] Failure review: model loops calling `read_file` forever? Comments on a line not in the diff? Hallucinated file? 3,000-file PR?
 
 **Deliverable:** open a PR with a planted bug → bot posts a real AI review.
 **LLD tie-in:** Command (tools), Registry, Template Method (loop skeleton).
@@ -369,7 +369,7 @@ If a week overruns, cut in this order: Week 6 sandbox (keep lint only), Week 7 L
 
 ## 8. Current status & next steps
 
-**Status (2026-12-06):** webhook receiver, job queue + worker, RabbitMQ delivery, and the GitHub client built and tested; Revio posts a (test) review on real PRs.
+**Status (2026-12-06):** webhook receiver, job queue + worker, RabbitMQ delivery, the GitHub client, and the AI review built and tested; Revio posts real AI reviews on PRs (Groq free tier).
 
 Done:
 - [x] Project brief and working agreement
@@ -434,8 +434,21 @@ Week 4 — built (2026-12-06), core logic written by Claude at the user's reques
 - [x] `REVIEWER=fake|github`, `GITHUB_APP_ID`, `GITHUB_PRIVATE_KEY_PATH`, `GITHUB_API_URL`
 - [x] Tests against a fake GitHub (`httptest`), incl. paging, token reuse/renewal, 401, breaker
 - [x] ADR-0008 (with the failure review)
-- [ ] File contents + cache by commit SHA (moved to the AI review step, where they're first needed)
+- [x] File contents + cache by commit SHA (built with the AI review)
 - [x] Real test PR #3: review + line comment posted by `revio-dev-voltac[bot]` on the right commit; rerunning the job posted nothing (2026-12-06)
+
+Week 5 — built (2026-12-06), core logic written by Claude at the user's request:
+- [x] ADR-0009: Groq free tier (`openai/gpt-oss-120b`) through the OpenAI-style chat API; any compatible provider by settings
+- [x] `internal/llm`: chat client (standard library), waits on short `Retry-After`, bad key/model → permanent error
+- [x] Tools: `read_file` (cached by commit) and `submit_review` (structured output); system prompt marks PR content as untrusted
+- [x] Loop limits: 4 calls, 24K tokens, last call only offers `submit_review`; plain-text answers get one nudge; bad JSON goes back to the model
+- [x] Output checks: comments must be on diff lines of changed files; de-duplicated, ranked by severity, max 10; @mentions made harmless
+- [x] Big PRs: numbered diff up to ~16K characters; skipped files listed in the review
+- [x] `REVIEWER=ai`, `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`
+- [x] Tests with a scripted fake model and a fake provider server
+- [ ] Persist each run (steps, tokens, final comments) — later, with monitoring
+- [ ] `search_code` / `list_files` tools — later, if reviews need them
+- [x] Real PR #4 with 4 planted bugs (off-by-one, SQL injection, ignored errors, divide by zero): all 4 found, 6 comments on the right lines, ~1.8K tokens, ~7s (2026-12-06)
 
 Later:
 - [ ] DESIGN.md §2.2 and §3
