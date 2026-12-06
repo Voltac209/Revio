@@ -21,6 +21,11 @@ type Config struct {
 	MaxAttempts int           // JOB_MAX_ATTEMPTS: tries before a job is marked DEAD (default 5)
 	JobLease    time.Duration // JOB_LEASE: how long a worker's claim on a job lasts before renewal (default 30s)
 
+	Reviewer       string // REVIEWER: "fake" (default; no GitHub calls) or "github" (posts on the PR)
+	AppID          int64  // GITHUB_APP_ID: the GitHub App's ID (required for REVIEWER=github)
+	PrivateKeyPath string // GITHUB_PRIVATE_KEY_PATH: the app's .pem key file (required for REVIEWER=github)
+	GitHubAPIURL   string // GITHUB_API_URL: GitHub's API address (default https://api.github.com/)
+
 	FakeFailRate    float64       // FAKE_FAIL_RATE: chance (0–1) the stand-in review fails (default 0)
 	FakeJobDuration time.Duration // FAKE_JOB_DURATION: how long the stand-in review takes (default 2s)
 }
@@ -40,6 +45,8 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		MaxAttempts:     5,
 		JobLease:        30 * time.Second,
 		FakeJobDuration: 2 * time.Second,
+		Reviewer:        "fake",
+		GitHubAPIURL:    "https://api.github.com/",
 	}
 
 	if v, ok := lookup("PORT"); ok {
@@ -74,6 +81,10 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		{"JOB_MAX_ATTEMPTS", positiveInt(&cfg.MaxAttempts)},
 		{"JOB_LEASE", positiveDuration(&cfg.JobLease)},
 		{"FAKE_FAIL_RATE", fraction(&cfg.FakeFailRate)},
+		{"REVIEWER", oneOf(&cfg.Reviewer, "fake", "github")},
+		{"GITHUB_APP_ID", positiveInt64(&cfg.AppID)},
+		{"GITHUB_PRIVATE_KEY_PATH", nonEmpty(&cfg.PrivateKeyPath)},
+		{"GITHUB_API_URL", nonEmpty(&cfg.GitHubAPIURL)},
 		{"FAKE_JOB_DURATION", positiveDuration(&cfg.FakeJobDuration)},
 	}
 	for _, o := range optional {
@@ -84,7 +95,27 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		}
 	}
 
+	// Posting real reviews needs the app's ID and key.
+	if cfg.Reviewer == "github" && (cfg.AppID == 0 || cfg.PrivateKeyPath == "") {
+		return Config{}, errors.New("REVIEWER=github needs GITHUB_APP_ID and GITHUB_PRIVATE_KEY_PATH")
+	}
+
 	return cfg, nil
+}
+
+// positiveInt64 reads a whole number above zero into *dst.
+func positiveInt64(dst *int64) func(string) error {
+	return func(s string) error {
+		n, err := strconv.ParseInt(s, 10, 64)
+		if err != nil {
+			return fmt.Errorf("%q is not a number", s)
+		}
+		if n <= 0 {
+			return fmt.Errorf("must be positive, got %d", n)
+		}
+		*dst = n
+		return nil
+	}
 }
 
 // oneOf accepts only one of the allowed words.

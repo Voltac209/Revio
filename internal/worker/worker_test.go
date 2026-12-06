@@ -165,6 +165,17 @@ func TestPoolKillsAfterMaxAttempts(t *testing.T) {
 	}
 }
 
+func TestPoolKillsPermanentFailureAtOnce(t *testing.T) {
+	st := newFakeStore(store.Job{ID: 11, Attempts: 1})
+	gone := func(context.Context, store.Job) error { return Permanent(errors.New("PR deleted")) }
+
+	runPool(t, st, gone, testConfig(), func() bool { _, _, k := st.counts(); return k == 1 })
+
+	if _, r, _ := st.counts(); r != 0 {
+		t.Errorf("retried %d; want 0 (retrying won't help)", r)
+	}
+}
+
 func TestPoolTurnsPanicIntoFailure(t *testing.T) {
 	st := newFakeStore(store.Job{ID: 4, Attempts: 1})
 	crash := func(context.Context, store.Job) error { panic("bad job") }
