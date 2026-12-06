@@ -23,6 +23,7 @@ import (
 	"github.com/Voltac209/Revio/internal/llm"
 	"github.com/Voltac209/Revio/internal/queue"
 	"github.com/Voltac209/Revio/internal/review"
+	"github.com/Voltac209/Revio/internal/sandbox"
 	"github.com/Voltac209/Revio/internal/server"
 	"github.com/Voltac209/Revio/internal/store"
 	"github.com/Voltac209/Revio/internal/worker"
@@ -110,7 +111,7 @@ func work(ctx context.Context, cfg config.Config, db *store.Store, log *slog.Log
 	}
 	log.Info("worker starting", "queue", cfg.Queue, "reviewer", cfg.Reviewer)
 
-	handler, err := reviewHandler(cfg, log)
+	handler, err := reviewHandler(ctx, cfg, log)
 	if err != nil {
 		return err
 	}
@@ -181,7 +182,7 @@ func serve(ctx context.Context, cfg config.Config, h http.Handler, log *slog.Log
 
 // reviewHandler picks what a worker does with each job: the stand-in
 // (REVIEWER=fake), a fixed test review (github), or an AI review (ai).
-func reviewHandler(cfg config.Config, log *slog.Logger) (worker.Handler, error) {
+func reviewHandler(ctx context.Context, cfg config.Config, log *slog.Logger) (worker.Handler, error) {
 	if cfg.Reviewer == "fake" {
 		return worker.FakeHandler(cfg.FakeFailRate, cfg.FakeJobDuration, log), nil
 	}
@@ -202,5 +203,31 @@ func reviewHandler(cfg config.Config, log *slog.Logger) (worker.Handler, error) 
 		r.LLM = &llm.Client{BaseURL: cfg.LLMBaseURL, APIKey: cfg.LLMAPIKey, Model: cfg.LLMModel}
 		r.ModelName = cfg.LLMModel
 	}
+	if cfg.Sandbox == "docker" {
+		sb := sandbox.New(sandbox.Config{Image: cfg.SandboxImage, Timeout: cfg.SandboxTimeout}, log)
+		go sweepSandbox(ctx, sb, log)
+		r.Sandbox = sb
+	}
 	return r.Handle, nil
+}
+
+// sweepSandbox removes containers and code folders left behind by a crashed
+// worker: once at startup, then every 5 minutes until ctx ends.
+func sweepSandbox(ctx context.Context, sb *sandbox.Runner, log *slog.Logger) {
+	t := time.NewTicker(5 * time.Minute)
+	defer t.Stop()
+	for {
+		n, err := sb.Sweep(ctx)
+		if err != nil {
+			log.Warn("sandbox sweep failed", "err", err)
+		}
+		if dirs := sandbox.SweepWorkDirs(time.Hour); n+dirs > 0 {
+			log.Info("removed leftover sandbox runs", "containers", n, "folders", dirs)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
 }

@@ -154,6 +154,8 @@ Migration `00003_job_queue.sql` adds the worker columns and three partial indexe
 
 **AI review** (`REVIEWER=ai`, `internal/review/ai.go`, `internal/llm`, ADR-0009): the reviewer sends the PR's diff (with new-file line numbers, inside an untrusted `<pull_request>` block) to a model over the OpenAI-style chat API, Groq's free tier by default. The model may call `read_file` (file at the PR's head commit, cached by commit) and must finish with `submit_review` (summary + comments as JSON). Hard limits: 4 calls, 24K tokens, ~16K characters of diff. Comments are checked against the diff, de-duplicated, ranked by severity and capped at 10 before posting.
 
+**Sandbox checks** (`SANDBOX=docker`, `internal/sandbox`, ADR-0010): before the AI review, the worker downloads the PR's code at its head commit (GitHub tarball), unpacks it safely, downloads Go modules with network, then runs `gofmt -l`, `go vet` and `go test` in a container with no network, read-only files, a non-root user and memory/CPU/process/time/output limits. Results go into the model's prompt (marked untrusted) and a "Checks" section of the review. Sandbox problems never block the review.
+
 **Worker** (`revio worker`, `internal/worker`): N goroutines each claim one job with `FOR UPDATE SKIP LOCKED`, run it while renewing the claim every lease/3, then mark it `SUCCEEDED`, re-queue it with a random exponential delay, or mark it `DEAD`. A reaper re-queues jobs whose claim ran out. On shutdown, workers stop claiming and let running jobs finish. The review itself is a stand-in (`FakeHandler`) until the real one exists.
 
 ### Still to design

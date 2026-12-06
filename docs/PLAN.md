@@ -295,12 +295,12 @@ Concepts: tool calling, agent loops, non-determinism, context windows and token 
 
 Concepts: containers vs VMs, namespaces & cgroups, network isolation, resource limits, timeouts and orphaned containers, untrusted code, prompt injection via PR contents.
 
-- [ ] `[pair]` Docker deep dive by hand: `--network none`, `--memory`, `--cpus`, `--pids-limit`, `--read-only`, `--user`
-- [ ] `[you]` `SandboxRunner`: checkout at SHA → `docker run` via `os/exec` with limits → capture capped output → always clean up
+- [x] `[pair]` Docker deep dive by hand: `--network none`, `--memory`, `--cpus`, `--pids-limit`, `--read-only`, `--user`
+- [x] `[you]` `SandboxRunner`: checkout at SHA → `docker run` via `os/exec` with limits → capture capped output → always clean up
 - [ ] `[pair]` Expose as `run_lint` / `run_tests` tools
-- [ ] `[pair]` Prompt-injection test: PR containing "ignore previous instructions…" — design defenses
-- [ ] ADR-0010: Sandbox isolation (Docker flags vs gVisor vs Firecracker — know the trade-offs)
-- [ ] Failure review: fork bomb? Infinite loop? Test tries to reach the internet? 10 GB of output? Worker crashes leaving containers behind?
+- [x] `[pair]` Prompt-injection test: PR containing "ignore previous instructions…" — design defenses
+- [x] ADR-0010: Sandbox isolation (Docker flags vs gVisor vs Firecracker — know the trade-offs)
+- [x] Failure review: fork bomb? Infinite loop? Test tries to reach the internet? 10 GB of output? Worker crashes leaving containers behind?
 
 **Deliverable:** bot runs the repo's linter and cites a real lint failure in its review.
 **LLD tie-in:** Facade; resource cleanup with `defer`.
@@ -369,7 +369,7 @@ If a week overruns, cut in this order: Week 6 sandbox (keep lint only), Week 7 L
 
 ## 8. Current status & next steps
 
-**Status (2026-12-06):** webhook receiver, job queue + worker, RabbitMQ delivery, the GitHub client, and the AI review built and tested; Revio posts real AI reviews on PRs (Groq free tier).
+**Status (2026-12-06):** webhook receiver, job queue + worker, RabbitMQ delivery, the GitHub client, the AI review and sandboxed checks built and tested; Revio posts real AI reviews with gofmt/vet/test results on PRs.
 
 Done:
 - [x] Project brief and working agreement
@@ -449,6 +449,16 @@ Week 5 — built (2026-12-06), core logic written by Claude at the user's reques
 - [ ] Persist each run (steps, tokens, final comments) — later, with monitoring
 - [ ] `search_code` / `list_files` tools — later, if reviews need them
 - [x] Real PR #4 with 4 planted bugs (off-by-one, SQL injection, ignored errors, divide by zero): all 4 found, 6 comments on the right lines, ~1.8K tokens, ~7s (2026-12-06)
+
+Week 6 — built (2026-12-06), core logic written by Claude at the user's request:
+- [x] ADR-0010: Docker with strict flags (vs gVisor, Firecracker)
+- [x] Code fetched as GitHub tarball at the exact commit; safe unpack (no escapes, no symlinks, size/file caps)
+- [x] Two steps: `go mod download` with network, then `gofmt`/`go vet`/`go test` with no network, read-only, non-root, memory/CPU/pids/time/output caps
+- [x] Results in the model prompt (untrusted) and a "Checks" section in the review; sandbox problems never block the review
+- [x] Leftover containers (labelled with expiry) and code folders swept at worker start and every 5 minutes
+- [x] Real-Docker tests: vet/test failures found; no network; read-only code; process limit; endless loop timed out; output flood contained
+- [x] Checks exposed as results given to the model up front rather than as `run_lint`/`run_tests` tools (fits the free tier's token budget; ADR-0010)
+- [x] Real PR #5 (vet error, bad formatting, prompt-injection comment): review quoted the real `go vet` error, flagged gofmt, ignored the injection and called it out; the whole repo compiled and tested inside the sandbox; no containers or folders left behind (2026-12-06)
 
 Later:
 - [ ] DESIGN.md §2.2 and §3
