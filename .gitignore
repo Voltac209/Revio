@@ -23,3 +23,7 @@ CLAUDE.md
 
 # Claude skills and settings — kept local, not pushed
 .claude/
+
+# Working plan and design notes — kept local, not pushed
+docs/PLAN.md
+docs/DESIGN.md

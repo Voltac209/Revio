@@ -81,7 +81,7 @@ revio/
 │   ├── review/             # Review flow, AI agent loop, check results
 │   └── sandbox/            # Safe code unpacking and Docker runner
 ├── deploy/postgres/init/   # Creates the test database
-├── docs/                   # Plan and design notes
+├── docs/images/            # README screenshots
 ├── compose.yaml            # Local PostgreSQL and RabbitMQ
 └── Makefile                # Common commands
 ```
